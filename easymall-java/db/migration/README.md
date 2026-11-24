@@ -16,6 +16,8 @@
 
 步骤11B新增 [V20261122_01__search_sync_state.sql](V20261122_01__search_sync_state.sql)，按同步目标和业务编号保存搜索索引版本。目标库应先具备 11A 的 `business_task`。已在隔离库执行验证，开发库启动 11B 前需单独执行一次。 [11B 切换与验收](../../docs/verification/11b-reliable-sync.md)
 
+步骤12新增 [V20261124_01__agent_message_execution.sql](V20261124_01__agent_message_execution.sql)，为 AI 消息增加错误码与关联 ID，将用户消息列扩大到 1000 字，并补充失败和超时状态的说明。先在目标库核对 `agent_message` 表结构，再执行一次。新后端依赖这两个新增列，迁移后同时更新用户端。 [步骤12验证记录](../../docs/verification/12-ai-execution.md)
+
 1. 使用只读账号，在明确选中的测试库运行 `../inspection/schema-baseline.sql`，记录实际字段、长度、索引和约束。
 2. 对照当前实体、Mapper 和业务规则说明需要修改的原因。源码不能代替实际 DDL；未检查的约束标记为未知。
 3. 为一项独立改动编写迁移，建议命名为 `VYYYYMMDD_NN__description.sql`。命名约定不代表已经有自动迁移器。

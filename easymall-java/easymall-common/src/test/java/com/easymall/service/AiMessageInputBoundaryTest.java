@@ -1,6 +1,7 @@
 package com.easymall.service;
 
 import com.easymall.entity.po.AgentMessage;
+import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.exception.BusinessException;
 import com.easymall.mappers.AgentMessageMapper;
@@ -73,12 +74,16 @@ class AiMessageInputBoundaryTest {
         verify(messages).insert(saved);
     }
 
+    /** 更新零行时返回取消未生效，并校验更新绑定了指定用户和消息。 */
     @Test
     void cancellationStillTargetsOnlyTheExplicitMessageAndOwner() {
-        service.cancelMessage("INPUT00001", 123);
-        ArgumentCaptor<AgentMessageQuery> query = ArgumentCaptor.forClass(AgentMessageQuery.class);
-        verify(messages).updateByParam(any(), query.capture());
-        assertThat(query.getValue().getMessageId()).isEqualTo(123);
-        assertThat(query.getValue().getUserId()).isEqualTo("INPUT00001");
+        when(messages.finishActive(any(), eq(AgentMessageStatusEnum.NORMAL.getStatus()))).thenReturn(1, 0);
+        assertThat(service.cancelMessage("INPUT00001", 123)).isTrue();
+        assertThat(service.cancelMessage("INPUT00001", 123)).isFalse();
+        ArgumentCaptor<AgentMessage> terminal = ArgumentCaptor.forClass(AgentMessage.class);
+        verify(messages, times(2)).finishActive(terminal.capture(), eq(AgentMessageStatusEnum.NORMAL.getStatus()));
+        assertThat(terminal.getValue().getMessageId()).isEqualTo(123);
+        assertThat(terminal.getValue().getUserId()).isEqualTo("INPUT00001");
+        assertThat(terminal.getValue().getStatus()).isEqualTo(AgentMessageStatusEnum.CANCEL.getStatus());
     }
 }

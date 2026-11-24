@@ -4,6 +4,7 @@ import com.easymall.validation.AiCommentInputs;
 
 import java.util.Date;
 import java.util.List;
+import java.util.UUID;
 
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import jakarta.annotation.Resource;
@@ -21,7 +22,7 @@ import com.easymall.utils.StringTools;
 
 
 /**
- *  业务接口实现
+ * AI 消息的数据库读写实现，负责按预期状态写入终态。
  */
 @Service("agentMessageService")
 public class AgentMessageServiceImpl implements AgentMessageService {
@@ -146,48 +147,50 @@ public class AgentMessageServiceImpl implements AgentMessageService {
 		agentMessage.setUserId(userId);
 		agentMessage.setSendTime(new Date());
 		agentMessage.setStatus(AgentMessageStatusEnum.NORMAL.getStatus());
+		// 在开始异步执行前保存日志关联 ID，方便串联后续异常和推送。
+		agentMessage.setTraceId(UUID.randomUUID().toString());
 		this.agentMessageMapper.insert(agentMessage);
 
 		return agentMessage;
 	}
 
 	/**
-	 * 处理消息完毕(更新消息状态)
+	 * 由数据库一次条件更新裁定完成、失败、超时和取消的先后。
+	 * @param userId 用户ID
 	 * @param messageId 消息ID
+	 * @param status 终态
 	 * @param bizType 业务类型
-	 * @param assistantMessage 机器人回复消息
+	 * @param assistantMessage AI回复
 	 * @param bizData 业务数据
+	 * @param errorCode 错误码
+	 * @return 是否成功
 	 */
 	@Override
-	public void completeMessage(Integer messageId, String bizType, String assistantMessage, String bizData) {
+	public boolean finishMessage(String userId, Integer messageId, AgentMessageStatusEnum status,
+	                             String bizType, String assistantMessage, String bizData, String errorCode) {
+		AiCommentInputs.requireMessageId(userId, messageId);
+		if (status == null || status == AgentMessageStatusEnum.NORMAL) {
+			throw new IllegalArgumentException("A terminal message status is required");
+		}
 		AgentMessage agentMessage = new AgentMessage();
+		agentMessage.setUserId(userId);
+		agentMessage.setMessageId(messageId);
 		agentMessage.setAssistantMessage(assistantMessage);
 		agentMessage.setBizData(bizData);
 		agentMessage.setBizType(bizType);
-		agentMessage.setStatus(AgentMessageStatusEnum.COMPLETE.getStatus());
-
-		AgentMessageQuery query = new AgentMessageQuery();
-		query.setMessageId(messageId);
-		query.setStatus(AgentMessageStatusEnum.NORMAL.getStatus());
-		this.agentMessageMapper.updateByParam(agentMessage, query);
+		agentMessage.setErrorCode(errorCode);
+		agentMessage.setStatus(status.getStatus());
+		// 重复回调或迟到结果影响零行，之前写入的终态继续有效
+		// 如果此时消息状态为0代表用户取消，则不更新，后续前端返回用户取消
+		return agentMessageMapper.finishActive(agentMessage, AgentMessageStatusEnum.NORMAL.getStatus()) == 1;
 	}
 
 	/**
-	 * 取消消息
-	 * @param userId 用户ID
-	 * @param messageId 消息ID
-	 */
+	 * 取消复用统一的终态更新规则。
+	 * */
 	@Override
-	public void cancelMessage(String userId, Integer messageId) {
-		AiCommentInputs.requireMessageId(userId, messageId);
-		AgentMessage agentMessage = new AgentMessage();
-		agentMessage.setAssistantMessage("用户取消");
-		agentMessage.setStatus(AgentMessageStatusEnum.CANCEL.getStatus());
-
-		AgentMessageQuery query = new AgentMessageQuery();
-		query.setMessageId(messageId);
-		query.setStatus(AgentMessageStatusEnum.NORMAL.getStatus());
-		query.setUserId(userId);
-		this.agentMessageMapper.updateByParam(agentMessage, query);
+	public boolean cancelMessage(String userId, Integer messageId) {
+		// 取消消息，更改数据库中此消息的状态
+		return finishMessage(userId, messageId, AgentMessageStatusEnum.CANCEL, null, "用户取消", null, null);
 	}
 }

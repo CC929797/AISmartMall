@@ -2,6 +2,7 @@ package com.easymall.websocket.message;
 
 import com.easymall.commonent.RedisComponent;
 import com.easymall.entity.dto.MessageSendDTO;
+import com.easymall.entity.enums.MessageOutPutTypeEnum;
 import com.easymall.utils.JsonUtils;
 import com.easymall.websocket.ChannelContextUtils;
 import jakarta.annotation.PreDestroy;
@@ -11,6 +12,9 @@ import org.redisson.api.RTopic;
 import org.redisson.api.RedissonClient;
 import org.springframework.stereotype.Component;
 
+/**
+ * 通过 Redis 发布订阅把 AI 消息交给 WebSocket 连接所在的实例。
+ */
 @Component("messageHandler4Redis")
 @Slf4j
 public class MessageHandler4Redis  implements MessageHandler {
@@ -44,8 +48,9 @@ public class MessageHandler4Redis  implements MessageHandler {
      */
     @Override
     public void sendMessage(MessageSendDTO messageSendDTO) {
-        //消息取消，不发送消息
-        if (redisComponent.hasCancelMessage(messageSendDTO.getUserId(), messageSendDTO.getMessageId())) {
+        // 取消标记只拦截流式分片，已落库的取消终态仍需要推给页面。
+        if (MessageOutPutTypeEnum.OUTPUTTING.getType().equals(messageSendDTO.getOutPutType())
+                && redisComponent.hasCancelMessage(messageSendDTO.getUserId(), messageSendDTO.getMessageId())) {
             return;
         }
         RTopic rTopic = redissonClient.getTopic(MESSAGE_TOPIC);

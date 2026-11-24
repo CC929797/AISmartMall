@@ -2,13 +2,14 @@ package com.easymall.service;
 
 import java.util.List;
 
+import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.vo.PaginationResultVO;
 
 
 /**
- *  业务接口
+	 * AI 消息的持久化服务，提供消息受理、历史查询和终态更新。
  */
 public interface AgentMessageService {
 
@@ -70,21 +71,35 @@ public interface AgentMessageService {
 	Integer deleteAgentMessageByMessageId(Integer messageId);
 
 	/**
-	 * 保存消息
-	 * @param userId 用户ID
-	 * @param userMessage 用户消息
+	 * 保存待执行消息并生成日志关联 ID。
+	 *
+	 * @param userId 消息所属用户 ID
+	 * @param userMessage 用户输入
+	 * @return 保存后的回答中消息
 	 */
 	AgentMessage saveMessage(String userId,String userMessage);
 
 	/**
-	 * 处理消息完毕
+	 * 仅在指定用户的消息仍处于回答中时写入终态。
+	 *
+	 * @param userId 消息所属用户 ID
+	 * @param messageId 消息 ID
+	 * @param status 要写入的终态
+	 * @param bizType 答复的业务类型，可为空
+	 * @param assistantMessage 完整答复或面向用户的结果提示
+	 * @param bizData 与答复关联的业务数据，可为空
+	 * @param errorCode 执行或业务指引的结果码，可为空
+	 * @return 本次调用是否成功更新了消息
 	 */
-	void completeMessage(Integer messageId,String bizType,String assistantMessage,String bizData);
+	boolean finishMessage(String userId, Integer messageId, AgentMessageStatusEnum status,
+	                      String bizType, String assistantMessage, String bizData, String errorCode);
 
 	/**
-	 * 取消消息
-	 * @param userId 用户ID
-	 * @param messageId 消息ID
+	 * 尝试将本人正在回答的消息设为取消。
+	 *
+	 * @param userId 消息所属用户 ID
+	 * @param messageId 消息 ID
+	 * @return 本次调用是否成功写入取消状态
 	 */
-    void cancelMessage(String userId, Integer messageId);
+    boolean cancelMessage(String userId, Integer messageId);
 }

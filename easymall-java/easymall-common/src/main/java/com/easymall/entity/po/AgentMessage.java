@@ -9,9 +9,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import java.io.Serializable;
 
 
-/**
- * 
- */
+/** 数据库中的一轮 AI 问答，包含用户输入、完整答复及执行状态。 */
 public class AgentMessage implements Serializable {
 
 
@@ -43,7 +41,7 @@ public class AgentMessage implements Serializable {
 	private String userId;
 
 	/**
-	 * 0:用户取消 1:回答中 2:完成
+	 * 0:用户取消 1:回答中 2:完成 3:失败 4:超时
 	 */
 	private Integer status;
 
@@ -56,6 +54,12 @@ public class AgentMessage implements Serializable {
 	 * 业务数据
 	 */
 	private String bizData;
+
+	/** 执行故障或业务指引的结果码，普通成功消息可为空。 */
+	private String errorCode;
+
+	/** 受理消息时生成的日志关联 ID，历史记录可能为空。 */
+	private String traceId;
 
 
 	public void setMessageId(Integer messageId){
@@ -120,6 +124,22 @@ public class AgentMessage implements Serializable {
 
 	public String getBizData(){
 		return this.bizData;
+	}
+
+	public String getErrorCode() {
+		return errorCode;
+	}
+
+	public void setErrorCode(String errorCode) {
+		this.errorCode = errorCode;
+	}
+
+	public String getTraceId() {
+		return traceId;
+	}
+
+	public void setTraceId(String traceId) {
+		this.traceId = traceId;
 	}
 
 	@Override

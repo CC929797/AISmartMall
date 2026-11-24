@@ -1,12 +1,12 @@
 package com.easymall.controller;
 
 import com.easymall.annotation.GlobalInterceptor;
-import com.easymall.component.ChatComponent;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.vo.PaginationResultVO;
 import com.easymall.entity.vo.ResponseVO;
 import com.easymall.service.AgentMessageService;
+import com.easymall.service.AiExecutionService;
 import com.easymall.security.CurrentUser;
 import com.easymall.validation.AiCommentInputs;
 import com.easymall.validation.InputLimits;
@@ -21,6 +21,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+/**
+ * 用户端 AI 消息接口，提供消息发送、历史查询和取消。
+ */
 @RestController
 @RequestMapping("/agent")
 @Slf4j
@@ -28,14 +31,18 @@ public class AgentController extends ABaseController{
     @Resource
     private AgentMessageService agentMessageService;
     @Resource
-    private ChatComponent chatComponent;
+    private AiExecutionService aiExecutionService;
 
+    /**
+     * 返回已受理的消息，便于用户端关联后续的 WebSocket 事件。
+     */
     @RequestMapping("/sendMessage")
     @GlobalInterceptor(checkLogin = true)
     public ResponseVO sendMessage(@NotBlank @Size(max = InputLimits.MAX_MESSAGE_LENGTH) String message) {
         CurrentUser currentUser = getCurrentUser();
+        // 校验用户信息
         AiCommentInputs.requireMessage(currentUser.userId(), message);
-        AgentMessage agentMessage = chatComponent.sendMessage(currentUser, message);
+        AgentMessage agentMessage = aiExecutionService.sendMessage(currentUser, message);
         return getSuccessResponseVO(agentMessage);
     }
 
@@ -60,16 +67,16 @@ public class AgentController extends ABaseController{
     }
 
     /**
-     * 取消消息
-     * @param messageId 消息Id
-     * @return 取消成功
+     * 尝试取消当前用户的消息，并返回数据库中的实际状态。
+     *
+     * @param messageId 消息 ID
+     * @return 消息快照，可能包含先于取消完成的结果
      */
     @RequestMapping("/cancelMessage")
     @GlobalInterceptor(checkLogin = true)
     public ResponseVO cancelMessage(@NotNull @Min(1) Integer messageId) {
         String userId = getTokenUserInfo().getUserId();
         AiCommentInputs.requireMessageId(userId, messageId);
-        chatComponent.cancelMessage(userId,messageId);
-        return getSuccessResponseVO(null);
+        return getSuccessResponseVO(aiExecutionService.cancelMessage(userId, messageId));
     }
 }

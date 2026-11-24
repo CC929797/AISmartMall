@@ -1,9 +1,9 @@
 package com.easymall.controller;
 
-import com.easymall.component.ChatComponent;
 import com.easymall.entity.dto.TokenUserInfoDTO;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.security.CurrentUser;
+import com.easymall.service.AiExecutionService;
 import com.easymall.service.OrderCommentService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -19,16 +19,16 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
-/** 按当前前端的表单协议校验输入，非法请求不能进入 AI 或评论服务。 */
+/** 验证前端表单接口的参数校验，以及合法请求向 AI 执行服务和评论服务的传递。 */
 class AiCommentControllerBoundaryTest {
     private static final CurrentUser OWNER = new CurrentUser("INPUT00001", "合成用户", null, CurrentUser.Role.USER);
-    private ChatComponent chat;
+    private AiExecutionService chat;
     private OrderCommentService reviews;
     private MockMvc mvc;
 
     @BeforeEach
     void setUp() {
-        chat = mock(ChatComponent.class);
+        chat = mock(AiExecutionService.class);
         reviews = mock(OrderCommentService.class);
         AgentController agent = new AgentController() {
             @Override protected CurrentUser getCurrentUser() { return OWNER; }
@@ -37,7 +37,7 @@ class AiCommentControllerBoundaryTest {
         OrderCommentController comments = new OrderCommentController() {
             @Override protected TokenUserInfoDTO getTokenUserInfo() { return ownerToken(); }
         };
-        ReflectionTestUtils.setField(agent, "chatComponent", chat);
+        ReflectionTestUtils.setField(agent, "aiExecutionService", chat);
         ReflectionTestUtils.setField(comments, "orderCommentService", reviews);
         mvc = MockMvcBuilders.standaloneSetup(agent, comments)
                 .setControllerAdvice(new AGlobalExceptionHandlerController()).build();

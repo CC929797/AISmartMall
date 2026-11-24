@@ -24,5 +24,14 @@ public interface AgentMessageMapper<T,P> extends BaseMapper<T,P> {
 	 */
 	 T selectByMessageId(@Param("messageId") Integer messageId);
 
+	 /**
+	  * 按消息 ID、所属用户和预期状态原子写入终态及答复。
+	  *
+	  * @param message 要保存的终态及消息内容
+	  * @param activeStatus 数据库中预期的回答中状态
+	  * @return 更新的行数，只有返回 1 才表示本次成功写入终态
+	  */
+	 int finishActive(@Param("bean") T message, @Param("activeStatus") int activeStatus);
+
 
 }
