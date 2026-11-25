@@ -14,11 +14,9 @@ import java.util.function.BooleanSupplier;
  * @param leaseActive 检查当前执行是否仍持有有效租约的回调，由Worker提供
  * @param leaseOwner Worker 本次领取的唯一令牌，同一任务重新领取后该令牌会变化
  */
-public record TaskExecution(String taskId, String taskType, String bizKey, long bizVersion,
-                            String payload, int attempt, BooleanSupplier leaseActive, String leaseOwner) {
+public record TaskExecution(String taskId, String taskType, String bizKey, long bizVersion, String payload, int attempt, BooleanSupplier leaseActive, String leaseOwner) {
     /** 兼容只需要租约检查回调的旧调用方，正式 Worker 使用包含令牌的构造方法。 */
-    public TaskExecution(String taskId, String taskType, String bizKey, long bizVersion,
-                         String payload, int attempt, BooleanSupplier leaseActive) {
+    public TaskExecution(String taskId, String taskType, String bizKey, long bizVersion, String payload, int attempt, BooleanSupplier leaseActive) {
         this(taskId, taskType, bizKey, bizVersion, payload, attempt, leaseActive, null);
     }
     /**
@@ -30,13 +28,20 @@ public record TaskExecution(String taskId, String taskType, String bizKey, long 
             throw new LeaseLostException();
         }
     }
-    /** 避免日志包含业务编号、JSON内容或回调对象。 */
-    @Override public String toString() {
+    /**
+     * 避免日志包含业务编号、JSON内容或回调对象。
+     * */
+    @Override
+    public String toString() {
         return "TaskExecution[id=" + taskId + ",type=" + taskType + ",attempt=" + attempt + "]";
     }
 
-    /** 【运行时异常】表示本次执行资格已失效，属于正式任务框架，不是测试专用异常。 */
+    /**
+     * 【运行时异常】表示本次执行资格已失效，属于正式任务框架，不是测试专用异常。
+     * */
     public static final class LeaseLostException extends IllegalStateException {
-        public LeaseLostException() { super("Task lease lost"); }
+        public LeaseLostException() {
+            super("Task lease lost");
+        }
     }
 }
