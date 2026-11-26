@@ -82,6 +82,18 @@ for (const realm of ['web', 'admin']) {
   })
 }
 
+test('web: 会话读取使用 GET、查询参数和当前登录凭据', async () => {
+  const h = harness('web')
+  const result = h.request({ url: '/agent/conversations', method: 'GET', params: { pageNo: 1 }, showLoading: false })
+  await h.wait()
+  assert.equal(h.requests[0].method, 'get')
+  assert.deepEqual(h.requests[0].params, { pageNo: 1 })
+  assert.equal(h.requests[0].headers.get('token'), h.values.get(h.tokenKey))
+  assert.equal(h.requests[0].data, undefined)
+  h.respond({ code: 200, data: [] })
+  assert.deepEqual((await result).data, [])
+})
+
 test('admin: 退出接口HTTP200/204空响应转换为成功，不需要第二次请求', async () => {
   for (const [status, body] of [200, 204].flatMap(status => ['', null, undefined].map(body => [status, body]))) {
     const h = harness('admin'), result = h.request({ url: '/account/logout' })

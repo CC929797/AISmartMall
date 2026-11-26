@@ -66,7 +66,7 @@ const expireSession = (token, prompt) => {
 };
 
 const request = async (config = {}) => {
-    const { url, params = {}, dataType, showLoading = true, responseType = 'json', showError = true,
+    const { url, params = {}, dataType, method = 'POST', showLoading = true, responseType = 'json', showError = true,
         promptOnAuthFailure = true, errorCallback } = config;
     let finishLoading = () => {};
     let token = '';
@@ -77,9 +77,10 @@ const request = async (config = {}) => {
             if (showError) Message.error('请选择不超过5 MiB的JPG/JPEG或PNG图片');
             return null;
         }
-        const json = dataType === 'json';
+        const isGet = method === 'GET';
+        const json = !isGet && dataType === 'json';
         let data = params;
-        if (!json && !(params instanceof FormData)) {
+        if (!isGet && !json && !(params instanceof FormData)) {
             data = new FormData();
             for (const [key, value] of Object.entries(params || {})) {
                 for (const item of (Array.isArray(value) ? value : [value])) {
@@ -88,13 +89,16 @@ const request = async (config = {}) => {
             }
         }
         if (showLoading) finishLoading = startLoading();
-        const response = await instance.post(url, data, {
+        const options = {
             // FormData 的 boundary 由浏览器生成，JSON 显式声明类型。
             headers: { ...(json ? { 'Content-Type': 'application/json' } : {}),
                 'X-Requested-With': 'XMLHttpRequest', 'token': token },
             responseType,
             onUploadProgress: config.uploadProgressCallback,
-        });
+        };
+        const response = isGet
+            ? await instance.get(url, { ...options, params })
+            : await instance.post(url, data, options);
         if (responseType === 'blob' || responseType === 'arraybuffer') return response.data;
         const result = response.data;
         if (result?.code == 200) return result;

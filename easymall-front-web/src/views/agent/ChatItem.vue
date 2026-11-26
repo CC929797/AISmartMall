@@ -6,13 +6,16 @@
     <div class="time">{{ proxy.Utils.formatTimeFriendly(data.sendTime) }}</div>
   </div>
   <div class="message-item">
-    <div v-if="data.status == 0" class="user-cancel">用户取消</div>
+    <div v-if="status === ChatStatus.CANCELLED" class="user-cancel">用户取消</div>
+    <div v-else-if="status === ChatStatus.FAILED || status === ChatStatus.TIMED_OUT" class="ai-item">
+      {{ data.assistantMessage || (status === ChatStatus.TIMED_OUT ? '回答超时，请重新发送。' : '暂时无法回答，请稍后重试。') }}
+    </div>
     <template v-else>
       <!--商品搜索-->
-      <ProductList :data="JSON.parse(data.assistantMessage)" v-if="data.bizType == 'product_search'">
+      <ProductList :data="cards" v-if="data.bizType === 'product_search'">
       </ProductList>
       <!--订单信息-->
-      <OrderList :data="JSON.parse(data.assistantMessage)" v-else-if="data.bizType == 'query_order'"></OrderList>
+      <OrderList :data="cards" v-else-if="data.bizType === 'query_order'"></OrderList>
       <div class="ai-item" v-else>
         <MarkdownView class="markdown-view" :modelValue="data.assistantMessage" v-if="data.assistantMessage">
         </MarkdownView>
@@ -25,14 +28,24 @@
 import OrderList from './OrderList.vue'
 import ProductList from './ProductList.vue'
 import MarkdownView from '@/components/markdown/MarkdownView.vue'
-import { ref, reactive, getCurrentInstance, nextTick } from "vue"
+import { computed, getCurrentInstance } from "vue"
+import { ChatStatus } from './chatMessageState'
 const { proxy } = getCurrentInstance();
 
 const props = defineProps({
   data: {
     type: Object,
-    default: {},
+    default: () => ({}),
   },
+})
+const status = computed(() => props.data.status == null ? null : Number(props.data.status))
+const cards = computed(() => {
+  try {
+    const parsed = JSON.parse(props.data.assistantMessage)
+    return Array.isArray(parsed) ? parsed : []
+  } catch {
+    return []
+  }
 })
 
 </script>

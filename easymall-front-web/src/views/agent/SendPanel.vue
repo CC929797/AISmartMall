@@ -24,96 +24,98 @@
 </template>
 
 <script setup>
-import {
-  ref,
-  reactive,
-  getCurrentInstance,
-  nextTick,
-  onMounted,
-  onUnmounted,
-} from 'vue'
-import { useRouter, useRoute } from 'vue-router'
-const { proxy } = getCurrentInstance()
-const router = useRouter()
-const route = useRoute()
-
+import { computed, getCurrentInstance, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { mitter } from '@/eventbus/eventBus'
 import { connectionState } from '@/utils/worker/websocket.manager.js'
+import { ChatStatus } from './chatMessageState'
 
-const tips = ref([
+const { proxy } = getCurrentInstance()
+const props = defineProps({ conversationId: String, attempts: Map })
+const attempts = props.attempts ?? reactive(new Map())
+const scope = props.conversationId
+const tips = [
   '推荐一些新颖的玩具',
   '我的订单',
   '怎么查看物流',
   '怎么申请退款',
   '你是谁',
-])
-
-const formData = ref({})
+]
+const formData = ref({ message: attempts.get(scope)?.text ?? '' })
 const formDataRef = ref()
-const rules = {
-  message: [{ required: true, message: '请输入内容' }],
+const rules = { message: [{ required: true, message: '请输入内容' }] }
+const answering = ref(false)
+const submitting = computed(() => Boolean(attempts.get(scope)?.submitting))
+const messageId = ref()
+let disposed = false
+
+const newRequestId = () => {
+  if (globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID()
+  const bytes = globalThis.crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 15) | 64
+  bytes[8] = (bytes[8] & 63) | 128
+  const hex = [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('')
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-')
 }
 
-const answering = ref(false)
-
-const messageId = ref()
-
 const sendMessage = async () => {
+  const text = formData.value.message?.trim()
+  if (submitting.value || answering.value || !text || text.length > 1000) return
   if (connectionState.value.status !== 'connected') {
     proxy.Message.warning('连接尚未恢复，请稍后发送')
     return
   }
-  let result = await proxy.Request({
-    url: proxy.Api.sendMessage,
-    showLoading: false,
-    params: {
-      message: formData.value.message,
-    },
-  })
-  if (!result) {
-    return
+  const previous = attempts.get(scope)
+  const clientRequestId = previous?.text === text ? previous.clientRequestId : newRequestId()
+  attempts.set(scope, { text, clientRequestId, submitting: true })
+  mitter.emit('messageSubmitting', { conversationId: scope, submitting: true })
+  try {
+    const result = await proxy.Request({
+      url: proxy.Api.sendMessage,
+      showLoading: false,
+      params: { message: text, ...(scope ? { conversationId: scope, clientRequestId } : {}) },
+    })
+    if (!result || attempts.get(scope)?.clientRequestId !== clientRequestId) return
+    attempts.delete(scope)
+    mitter.emit('sendMessage', { ...result.data, assistantMessage: result.data.assistantMessage ?? '' })
+  } finally {
+    const current = attempts.get(scope)
+    if (current?.clientRequestId === clientRequestId) current.submitting = false
+    mitter.emit('messageSubmitting', { conversationId: scope, submitting: false })
   }
-  result.data.assistantMessage = ''
-  formData.value.message = ''
-  messageId.value = result.data.messageId
-
-  answering.value = true
-  mitter.emit('sendMessage', {
-    ...result.data,
-  })
 }
 
 const stop = async () => {
-  let result = await proxy.Request({
+  const targetId = messageId.value
+  const result = await proxy.Request({
     url: proxy.Api.cancelMessage,
     showLoading: true,
-    params: {
-      messageId: messageId.value,
-    },
+    params: { messageId: targetId, ...(scope ? { conversationId: scope } : {}) },
   })
-  if (!result) {
-    return
+  if (!disposed && result) {
+    mitter.emit('cancelMessage', result.data ?? { conversationId: scope, messageId: targetId, status: ChatStatus.CANCELLED })
   }
-  answering.value = false
-
-  mitter.emit('cancelMessage', {
-    messageId: messageId.value,
-  })
 }
 
 const addTip = (tip) => {
   formData.value.message = tip
 }
 
+const onAnswering = (event) => {
+  if (event.conversationId !== scope) return
+  messageId.value = event.messageId
+  answering.value = event.messageId != null
+}
+const onAccepted = (message) => {
+  if (message.conversationId === scope && message.userMessage === formData.value.message) formData.value.message = ''
+}
 onMounted(() => {
-  mitter.on('answering', (_answering) => {
-    answering.value = _answering
-  })
+  mitter.on('answering', onAnswering)
+  mitter.on('sendMessage', onAccepted)
 })
-
 onUnmounted(() => {
-  mitter.off('answering')
-  mitter.off('cancelMessage');
+  disposed = true
+  mitter.off('answering', onAnswering)
+  mitter.off('sendMessage', onAccepted)
 })
 </script>
 

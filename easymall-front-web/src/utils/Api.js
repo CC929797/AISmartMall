@@ -50,6 +50,9 @@ const Api = {
     sendMessage: "/agent/sendMessage",//发送消息
     cancelMessage: "/agent/cancelMessage",//取消消息
     loadHistoryMessage: "/agent/loadHistoryMessage",//获取历史消息
+    aiConversations: "/agent/conversations",
+    archiveAiConversation: (id) => `/agent/conversations/${encodeURIComponent(id)}/archive`,
+    aiMessage: (id) => `/agent/messages/${encodeURIComponent(id)}`,
 }
 const uploadImage = async (file, createThumbnail = false) => {
     let result = await Request({
