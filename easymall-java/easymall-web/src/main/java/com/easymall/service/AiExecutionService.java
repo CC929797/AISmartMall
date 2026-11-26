@@ -37,19 +37,19 @@ public class AiExecutionService {
     private static final Scheduler AI_SCHEDULER =
             Schedulers.fromExecutor(ExecutorServiceSignletionEnum.INSTANCE.getExecutorService());
 
-    private final AgentMessageService messages;
+    private final AiConversationService conversations;
     private final ChatComponent chat;
     private final RedisComponent redis;
     private final MessageHandler transport;
     private final Duration executionTimeout;
 
-    public AiExecutionService(AgentMessageService messages, ChatComponent chat, RedisComponent redis,
+    public AiExecutionService(AiConversationService conversations, ChatComponent chat, RedisComponent redis,
                               @Qualifier("messageHandler4Redis") MessageHandler transport,
                               @Value("${ai.execution.timeout-seconds:60}") long timeoutSeconds) {
         if (timeoutSeconds < 1) {
             throw new IllegalArgumentException("AI执行超时秒数必须为正数");
         }
-        this.messages = messages;
+        this.conversations = conversations;
         this.chat = chat;
         this.redis = redis;
         this.transport = transport;
@@ -63,17 +63,25 @@ public class AiExecutionService {
      *
      * @param user 发起请求时取得的登录用户
      * @param text 用户输入的消息
-     * @return 刚保存的消息，包含前端用于关联事件的消息 ID
+     * @param conversationId 当前会话 ID
+     * @param clientRequestId 同一次发送在重试时沿用的客户端请求 ID
+     * @return 消息快照，包含前端用于关联事件的会话 ID 和消息 ID
      */
-    public AgentMessage sendMessage(CurrentUser user, String text) {
+    public AgentMessage sendMessage(CurrentUser user, String text, String conversationId, String clientRequestId) {
         //校验用户身份
         if (user == null || user.role() != CurrentUser.Role.USER || user.userId() == null || user.userId().isBlank()) {
             throw new BusinessException(ResponseCodeEnum.CODE_901);
         }
         //校验用户的输入信息和用户ID
         AiCommentInputs.requireMessage(user.userId(), text);
-        //保存用户消息
-        AgentMessage message = messages.saveMessage(user.userId(), text);
+
+        // 会话服务先提交消息和活动占用。只有本次首次受理成功时才调度模型，重试直接返回原消息。
+        AiConversationService.Acceptance acceptance = conversations.accept(user.userId(), conversationId, clientRequestId, text, executionTimeout);
+        AgentMessage message = acceptance.message();
+        if (!acceptance.startExecution()) {
+            return message;
+        }
+
         //启动异步执行
         Mono.defer(() -> chat.answer(message, chunk -> send(message, MessageOutPutTypeEnum.OUTPUTTING,
                         AgentMessageStatusEnum.NORMAL.getStatus(), null, chunk, null)))
@@ -90,18 +98,14 @@ public class AiExecutionService {
     /**
      * 尝试取消本人正在执行的消息。如果完成或失败已先落库，返回数据库里的实际终态。
      */
-    public AgentMessage cancelMessage(String userId, Integer messageId) {
+    public AgentMessage cancelMessage(String userId, String conversationId, Integer messageId) {
         // 校验用户身份和消息 ID
         AiCommentInputs.requireMessageId(userId, messageId);
         // 尝试取消消息
-        boolean cancelled = messages.cancelMessage(userId, messageId);
-        // 从数据库取得消息
-        AgentMessage stored = messages.getAgentMessageByMessageId(messageId);
-        if (stored == null || !userId.equals(stored.getUserId())) {
-            throw new BusinessException(ResponseCodeEnum.CODE_404);
-        }
-        if (cancelled) {
-            // 取消落库后设置短期标记，让后续流式分片能在转发层被拦截。
+        AiConversationService.Cancellation result = conversations.cancel(userId, conversationId, messageId);
+        AgentMessage stored = result.message();
+        if (result.cancelled()) {
+            // 成功写入取消终态并释放占用后，再设置短期 Redis 标记，供转发层拦截迟到的分片。
             try {
                 // 在Redis设置取消标记
                 redis.cancelMessage(userId, messageId);
@@ -161,8 +165,8 @@ public class AiExecutionService {
      */
     private void finish(AgentMessage message, AgentMessageStatusEnum status, String bizType,
                         String text, String bizData, String errorCode) {
-        // 更新消息状态，如果更新成功，则发送事件
-        if (messages.finishMessage(message.getUserId(), message.getMessageId(), status, bizType, text, bizData, errorCode)) {
+        // 会话服务在同一事务内写入终态并释放该消息的活动位置，事务成功后才对外推送。
+        if (conversations.finish(message, status, bizType, text, bizData, errorCode)) {
             MessageOutPutTypeEnum event = status == AgentMessageStatusEnum.COMPLETE ? MessageOutPutTypeEnum.DONE : MessageOutPutTypeEnum.ERROR;
             send(message, event, status.getStatus(), bizType, text, errorCode);
         }
@@ -183,6 +187,8 @@ public class AiExecutionService {
         MessageSendDTO<Void> reply = new MessageSendDTO<>();
         reply.setMessageId(message.getMessageId());
         reply.setUserId(message.getUserId());
+        // 用户 ID 用于路由到指定用户的连接，会话 ID 供浏览器将事件关联到正确的会话。
+        reply.setConversationId(message.getConversationId());
         reply.setStatus(status);
         reply.setOutPutType(event.getType());
         reply.setUserMessage(message.getUserMessage());

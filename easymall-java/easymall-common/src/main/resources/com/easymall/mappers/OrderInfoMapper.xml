@@ -76,6 +76,13 @@
 			<if test="query.orderId != null and query.orderId!=''">
 				 and  o.order_id = #{query.orderId}
 			</if>
+			<!-- 批量限定历史卡片的候选订单，用户归属和状态仍由本查询的对应条件校验。 -->
+			<if test="query.orderIdList != null and !query.orderIdList.isEmpty()">
+				 and o.order_id in
+				 <foreach collection="query.orderIdList" item="id" open="(" separator="," close=")">
+					 #{id}
+				 </foreach>
+			</if>
 			<if test="query.amount != null">
 				 and  o.amount = #{query.amount}
 			</if>

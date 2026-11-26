@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easymall.mappers.AiConversationMapper">
+    <sql id="columns">
+        conversation_id AS conversationId, owner_id AS ownerId, title, archived,
+        active_message_id AS activeMessageId, created_at AS createdAt, updated_at AS updatedAt
+    </sql>
+
+    <insert id="insert">
+        INSERT INTO ai_conversation (conversation_id, owner_id, title)
+        VALUES (#{conversationId}, #{ownerId}, #{title})
+    </insert>
+
+    <!-- legacy_owner_id 的唯一键限制每个用户只有一条历史会话。冲突时保留已有 ID，后续由 legacyId 读取。 -->
+    <insert id="ensureLegacy">
+        INSERT INTO ai_conversation (conversation_id, owner_id, title, is_legacy)
+        VALUES (#{id}, #{owner}, '历史会话', 1)
+        ON DUPLICATE KEY UPDATE conversation_id = ai_conversation.conversation_id
+    </insert>
+
+    <select id="legacyId" resultType="string">
+        SELECT conversation_id FROM ai_conversation WHERE legacy_owner_id = #{owner}
+    </select>
+
+    <select id="listOwned" resultType="com.easymall.entity.po.AiConversation">
+        SELECT <include refid="columns"/> FROM ai_conversation
+        WHERE owner_id = #{owner}
+        ORDER BY updated_at DESC, conversation_id DESC
+    </select>
+
+    <!--
+        发送、取消、终结和超时回收使用同一条会话记录作为并发边界。
+        获取行锁时清理 MyBatis 会话缓存，使后续消息查询能够读取等待行锁期间已提交的结果。
+    -->
+    <select id="lockOwned" resultType="com.easymall.entity.po.AiConversation" flushCache="true" useCache="false">
+        SELECT <include refid="columns"/> FROM ai_conversation
+        WHERE conversation_id = #{id} AND owner_id = #{owner}
+        FOR UPDATE
+    </select>
+
+    <update id="occupy">
+        UPDATE ai_conversation SET active_message_id = #{messageId}, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE conversation_id = #{id}
+    </update>
+
+    <!-- 同时匹配会话 ID 和活动消息 ID，迟到的旧结果只能尝试释放自己的占用。 -->
+    <update id="release">
+        UPDATE ai_conversation SET active_message_id = NULL, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE conversation_id = #{id} AND active_message_id = #{messageId}
+    </update>
+
+    <update id="archive">
+        UPDATE ai_conversation SET archived = 1, updated_at = CURRENT_TIMESTAMP(6)
+        WHERE conversation_id = #{id} AND archived = 0
+    </update>
+</mapper>

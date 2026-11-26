@@ -140,11 +140,21 @@ public class AgentMessageServiceImpl implements AgentMessageService {
 	 */
 	@Override
 	public AgentMessage saveMessage(String userId, String userMessage) {
+		return saveMessage(userId, userMessage, null, null, null);
+	}
+
+	/** 落库提问、会话标识和执行期限，供事务中的会话占用与后续恢复使用。 */
+	@Override
+	public AgentMessage saveMessage(String userId, String userMessage, String conversationId,
+	                                String clientRequestId, Date executionDeadlineAt) {
 		// 服务可能由非 HTTP 入口调用，必须在插入消息前检查身份和文本规模。
 		AiCommentInputs.requireMessage(userId, userMessage);
 		AgentMessage agentMessage = new AgentMessage();
 		agentMessage.setUserMessage(userMessage);
 		agentMessage.setUserId(userId);
+		agentMessage.setConversationId(conversationId);
+		agentMessage.setClientRequestId(clientRequestId);
+		agentMessage.setExecutionDeadlineAt(executionDeadlineAt);
 		agentMessage.setSendTime(new Date());
 		agentMessage.setStatus(AgentMessageStatusEnum.NORMAL.getStatus());
 		// 在开始异步执行前保存日志关联 ID，方便串联后续异常和推送。

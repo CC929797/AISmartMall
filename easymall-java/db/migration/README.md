@@ -18,6 +18,8 @@
 
 步骤12新增 [V20261124_01__agent_message_execution.sql](V20261124_01__agent_message_execution.sql)，为 AI 消息增加错误码与关联 ID，将用户消息列扩大到 1000 字，并补充失败和超时状态的说明。先在目标库核对 `agent_message` 表结构，再执行一次。新后端依赖这两个新增列，迁移后同时更新用户端。 [步骤12验证记录](../../docs/verification/12-ai-execution.md)
 
+步骤14新增 [V20261125_01__ai_conversation.sql](V20261125_01__ai_conversation.sql)，创建会话表与消息请求唯一键，按用户回填历史会话。停止旧版 web 写入并完成步骤12迁移后，在目标库执行一次。核对脚本末尾的计数后，再决定是否执行注释中的非空约束。 [步骤14迁移与验证](../../docs/verification/14-ai-conversation.md)
+
 1. 使用只读账号，在明确选中的测试库运行 `../inspection/schema-baseline.sql`，记录实际字段、长度、索引和约束。
 2. 对照当前实体、Mapper 和业务规则说明需要修改的原因。源码不能代替实际 DDL；未检查的约束标记为未知。
 3. 为一项独立改动编写迁移，建议命名为 `VYYYYMMDD_NN__description.sql`。命名约定不代表已经有自动迁移器。

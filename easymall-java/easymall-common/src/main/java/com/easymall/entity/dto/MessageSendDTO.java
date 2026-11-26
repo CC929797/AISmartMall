@@ -3,6 +3,8 @@ package com.easymall.entity.dto;
 import com.alibaba.fastjson2.annotation.JSONField;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.databind.ser.std.ToStringSerializer;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.io.Serializable;
 
@@ -30,6 +32,11 @@ public class MessageSendDTO<T> implements Serializable {
     private String errorCode;
     /** 用于关联本条消息和后端执行日志，可为空。 */
     private String traceId;
+
+    /** AI 分片或终态所属的会话 ID，便于前端在多个会话间准确路由消息。 */
+    @Getter
+    @Setter
+    private String conversationId;
 
     private String userId;
 

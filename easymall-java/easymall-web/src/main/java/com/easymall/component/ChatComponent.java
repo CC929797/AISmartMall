@@ -4,7 +4,6 @@ import com.easymall.commonent.RedisComponent;
 import com.easymall.entity.constants.Constants;
 import com.easymall.entity.dto.OrderToolTarget;
 import com.easymall.entity.dto.ToolResult;
-import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.enums.DateTimePatternEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.enums.ProductStatusEnum;
@@ -14,11 +13,8 @@ import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.po.ProductInfo;
-import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.query.OrderInfoQuery;
 import com.easymall.entity.query.ProductInfoQuery;
-import com.easymall.entity.query.SimplePage;
-import com.easymall.service.AgentMessageService;
 import com.easymall.service.OrderInfoService;
 import com.easymall.service.ProductInfoService;
 import com.easymall.task.RagDataTask;
@@ -31,7 +27,6 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import org.springframework.ai.chat.client.ChatClient;
-import org.springframework.ai.chat.messages.AssistantMessage;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
 import org.springframework.ai.converter.MarkdownCodeBlockCleaner;
@@ -44,7 +39,6 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -65,7 +59,7 @@ public class ChatComponent {
     private static final TypeReference<List<ProductCandidate>> PRODUCT_CANDIDATES = new TypeReference<>() {};
 
     @Resource
-    private AgentMessageService agentMessageService;
+    private AiHistoryContext historyContext;
     @Resource
     private ChatClient chatClient;
     @Lazy
@@ -94,25 +88,30 @@ public class ChatComponent {
         // 1.分析用户意图
         // 2.根据意图执行对应的操作
         // 3.返回AI的回答
-        return Mono.fromCallable(() -> analyzeIntent(message)).flatMap(result -> {
-            // 在Redis中查询是否取消了消息
-            if (redisComponent.hasCancelMessage(message.getUserId(), message.getMessageId())) {
-                return Mono.empty();
-            }
-            // 根据识别的意图执行对应的操作
-            return switch (result.intent()) {
-                // 搜索商品
-                case PRODUCT_SEARCH -> Mono.fromCallable(() -> searchProduct(message, result.data()));
-                // 查询订单
-                case QUERY_ORDER -> Mono.fromCallable(() -> queryOrder(message, result.target()));
-                // 订单操作(退款、取消订单、确认收货、商品评价、查询物流)
-                case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
-                        Mono.just(orderGuidance(result.intent(), result.target()));
-                // 其他情况
-                case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
-                // 普通对话
-                case CHAT -> chat(message, sendChunk);
-            };
+        return Mono.defer(() -> {
+            // 订阅时只加载一次会话历史。意图识别与后续普通问答共用这份历史，各自拼接本次提示词。
+            List<Message> history = historyContext.load(message);
+            // 分析用户意图
+            return Mono.fromCallable(() -> analyzeIntent(message, history)).flatMap(result -> {
+                // 在Redis中查询是否取消了消息
+                if (redisComponent.hasCancelMessage(message.getUserId(), message.getMessageId())) {
+                    return Mono.empty();
+                }
+                // 根据识别的意图执行对应的操作
+                return switch (result.intent()) {
+                    // 搜索商品
+                    case PRODUCT_SEARCH -> Mono.fromCallable(() -> searchProduct(message, result.data()));
+                    // 查询订单
+                    case QUERY_ORDER -> Mono.fromCallable(() -> queryOrder(message, result.target()));
+                    // 订单操作(退款、取消订单、确认收货、商品评价、查询物流)
+                    case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
+                            Mono.just(orderGuidance(result.intent(), result.target()));
+                    // 其他情况
+                    case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
+                    // 普通对话
+                    case CHAT -> chat(message, history, sendChunk);
+                };
+            });
         });
     }
 
@@ -120,14 +119,12 @@ public class ChatComponent {
      * 分析用户意图
      * 先取模型原始响应，再校验 JSON 和意图枚举，分别识别调用故障和格式错误。
      */
-    private IntentResult analyzeIntent(AgentMessage message) {
+    private IntentResult analyzeIntent(AgentMessage message, List<Message> history) {
         String prompt = String.format(getPromptTemplate(PromptTypeEnum.USER_INTENT), message.getUserMessage())
                 + "\n如果无法判断用户想做什么，请返回 JSON 对象，intent 为 CLARIFY。"
                 + "请仅输出 JSON 对象，字段为 intent、data、orderId、orderItemId、payOrderId，后四项按需提供。";
-        // 获取历史消息
-        List<Message> history = getHistoryMessages(message, prompt);
         // 调用AI大模型获取意图
-        String content = call("INTENT_MODEL_FAILED", () -> request().messages(history).call().content());
+        String content = call("INTENT_MODEL_FAILED", () -> request().messages(withPrompt(history, prompt)).call().content());
         // 解析模型返回的 JSON 字符串，封装为 IntentResult 意图结果对象
         IntentResult result = parse(content, INTENT_RESULT, "INVALID_INTENT_RESPONSE");
         if (result.intent() == null) {
@@ -233,19 +230,19 @@ public class ChatComponent {
     /**
      * 拼接有效的 FAQ 与历史消息，边推送正文分片边累积完整回答。
      */
-    private Mono<Answer> chat(AgentMessage message, Consumer<String> sendChunk) {
+    private Mono<Answer> chat(AgentMessage message, List<Message> history, Consumer<String> sendChunk) {
         // 根据用户消息检索有效的 FAQ
         String references = retrieve(message.getUserMessage(), RagDataTypeEnum.FAQ, 0.5, 15)
                 .stream().map(Document::getText).distinct().collect(Collectors.joining("\n\n"));
         if (references.isBlank()) {
             references = "知识库当中暂无相关内容";
         }
-        // 获取历史消息
-        List<Message> history = getHistoryMessages(message,
+        // FAQ 参考内容和当前提问放在本次提示词中，复用前面已经截断的历史。
+        List<Message> context = withPrompt(history,
                 String.format(getPromptTemplate(PromptTypeEnum.CHAT), references, message.getUserMessage()));
 
         // 调用AI大模型进行对话，最后返回完整回答
-        return call("CHAT_MODEL_FAILED", () -> request().messages(history).stream().content())
+        return call("CHAT_MODEL_FAILED", () -> request().messages(context).stream().content())
                 .filter(text -> !text.isEmpty())
                 .doOnNext(sendChunk)
                 .collect(StringBuilder::new, StringBuilder::append)
@@ -326,36 +323,14 @@ public class ChatComponent {
     private ChatClient.ChatClientRequestSpec request() {
         String systemPrompt = getPromptTemplate(PromptTypeEnum.GLOBAL)
                 + "\n聊天只提供查询与操作指引。涉及退款、取消订单、确认收货、评价和物流时，"
-                + "请引导用户到我的订单页面。只能陈述已获得的查询结果。";
+                + "请引导用户到我的订单页面。历史记录用于理解对话。"
+                + "当前价格、库存和订单状态以本次业务查询结果为准。";
         return chatClient.prompt().system(systemPrompt).advisors(new LoggerAdvisor(modelLogSummary));
     }
 
-    /**
-     * 获取历史消息
-     * 取本人在当前消息之前的最近十条已完成记录，再按对话发生顺序交给模型。
-     */
-    private List<Message> getHistoryMessages(AgentMessage current, String prompt) {
-        AgentMessageQuery query = new AgentMessageQuery();
-        query.setUserId(current.getUserId());
-        query.setMaxMessageId(current.getMessageId() - 1);
-        query.setStatus(AgentMessageStatusEnum.COMPLETE.getStatus());
-        query.setOrderBy("message_id desc");
-        query.setSimplePage(new SimplePage(1, Constants.LENGTH_10));
-        List<AgentMessage> history = agentMessageService.findListByParam(query);
-        List<Message> context = new ArrayList<>();
-        history.stream().sorted(Comparator.comparingInt(AgentMessage::getMessageId)).forEach(message -> {
-            String reply = message.getAssistantMessage();
-            String type = message.getBizType();
-            if (message.getBizData() != null && (Objects.equals(type, UserIntentEnum.PRODUCT_SEARCH.getKey())
-                    || Objects.equals(type, UserIntentEnum.QUERY_ORDER.getKey()))) {
-                // 卡片历史使用商品或订单 ID，减少传给模型的内容。
-                reply = message.getBizData();
-            }
-            if (reply != null && !reply.isBlank()) {
-                context.add(new UserMessage(message.getUserMessage()));
-                context.add(new AssistantMessage(reply));
-            }
-        });
+    /** 复制共享的历史列表，再把本步骤的提示词作为最后一条用户消息加入。 */
+    private List<Message> withPrompt(List<Message> history, String prompt) {
+        List<Message> context = new ArrayList<>(history);
         context.add(new UserMessage(prompt));
         return context;
     }

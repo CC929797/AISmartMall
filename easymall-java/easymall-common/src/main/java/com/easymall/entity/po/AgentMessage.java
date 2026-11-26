@@ -4,6 +4,9 @@ import java.util.Date;
 import com.easymall.entity.enums.DateTimePatternEnum;
 import com.easymall.utils.DateUtil;
 import com.fasterxml.jackson.annotation.JsonFormat;
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import lombok.Getter;
+import lombok.Setter;
 import org.springframework.format.annotation.DateTimeFormat;
 
 import java.io.Serializable;
@@ -60,6 +63,27 @@ public class AgentMessage implements Serializable {
 
 	/** 受理消息时生成的日志关联 ID，历史记录可能为空。 */
 	private String traceId;
+
+	/** 该轮问答所属的会话 UUID，用于分隔同一用户的多个话题。 */
+	@Getter
+	@Setter
+	private String conversationId;
+
+	/** 本次发送的幂等 ID，在同一用户、同一会话内唯一。迁移前的消息可能没有此 ID。 */
+	@Getter
+	@Setter
+	private String clientRequestId;
+
+	/** 消息写入成功、失败、取消或超时终态的时间。旧消息可能没有可靠的时间记录。 */
+	@Getter
+	@Setter
+	private Date completedAt;
+
+	/** 持久化的执行截止时间，供服务重启后回收超期占用，仅供后端处理使用。 */
+	@Getter
+	@Setter
+	@JsonIgnore
+	private Date executionDeadlineAt;
 
 
 	public void setMessageId(Integer messageId){

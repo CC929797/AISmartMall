@@ -2,7 +2,10 @@ package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
 import com.easymall.entity.enums.RagDataTypeEnum;
+import com.easymall.entity.enums.OrderStatusEnum;
+import com.easymall.entity.enums.ProductStatusEnum;
 import com.easymall.entity.po.AgentMessage;
+import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.query.ProductInfoQuery;
@@ -17,6 +20,7 @@ import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -49,7 +53,7 @@ class ChatResponseBoundaryTest {
     void setUp() {
         ReflectionTestUtils.setField(component, "chatClient", client);
         ReflectionTestUtils.setField(component, "redisComponent", mock(RedisComponent.class));
-        ReflectionTestUtils.setField(component, "agentMessageService", messages);
+        ReflectionTestUtils.setField(component, "historyContext", new AiHistoryContext(messages, products, orders, 2048));
         ReflectionTestUtils.setField(component, "vectorStore", vectors);
         ReflectionTestUtils.setField(component, "ragDataTask", rag);
         ReflectionTestUtils.setField(component, "productInfoService", products);
@@ -60,6 +64,7 @@ class ChatResponseBoundaryTest {
         when(messages.findListByParam(any())).thenReturn(List.of());
         message.setUserId("INPUT00001");
         message.setMessageId(123);
+        message.setConversationId("3a01f379-f981-4abb-a17f-4fcd91593ffc");
         message.setUserMessage("synthetic");
     }
 
@@ -130,12 +135,15 @@ class ChatResponseBoundaryTest {
         ChatComponent.Answer answer = component.answer(message, chunks::add).block();
         assertThat(chunks).containsExactly("part ", "two");
         assertThat(answer.text()).isEqualTo("part two");
-        // 意图识别和普通回答都只读取当前消息之前的已完成历史。
+        // 意图识别和普通回答共享本会话在当前消息之前的已完成历史。
         ArgumentCaptor<AgentMessageQuery> query = ArgumentCaptor.forClass(AgentMessageQuery.class);
-        verify(messages, times(2)).findListByParam(query.capture());
+        verify(messages).findListByParam(query.capture());
         assertThat(query.getAllValues()).allSatisfy(value -> {
             assertThat(value.getStatus()).isEqualTo(2);
             assertThat(value.getMaxMessageId()).isEqualTo(122);
+            assertThat(value.getConversationId()).isEqualTo(message.getConversationId());
+            assertThat(value.getUserId()).isEqualTo(message.getUserId());
+            assertThat(value.getSimplePage().getStart()).isZero();
         });
     }
 
@@ -147,5 +155,46 @@ class ChatResponseBoundaryTest {
         assertThat(component.answer(message, ignored -> {}).block().bizType()).isEqualTo("query_order");
         assertThat(component.answer(message, ignored -> {}).block().errorCode()).isEqualTo("INVALID_ARGUMENT");
         verify(orders).findListByParam(argThat(query -> query.getUserId().equals(message.getUserId())));
+    }
+
+    @Test
+    void historyUsesWholeRoundsAndDropsTheOldestWhenOverBudget() {
+        AgentMessage recent = round("新问题", "新回答", "chat", null);
+        AgentMessage older = round("旧问题", "很长的旧回答".repeat(200), "chat", null);
+        when(messages.findListByParam(any())).thenReturn(List.of(recent, older));
+        assertThat(new AiHistoryContext(messages, products, orders, 50).load(message))
+                .extracting(Message::getText).containsExactly("新问题", "新回答");
+    }
+
+    @Test
+    void historyUsesOnlyLiveProductsAndOwnedOrdersWithoutOldCardPayloads() {
+        ProductInfo available = new ProductInfo();
+        available.setProductId("P1");
+        OrderInfo owned = new OrderInfo();
+        owned.setUserId(message.getUserId());
+        owned.setOrderId("O1");
+        OrderInfo foreign = new OrderInfo();
+        foreign.setUserId("OTHER00001");
+        foreign.setOrderId("O2");
+        when(messages.findListByParam(any())).thenReturn(List.of(
+                round("商品", "旧商品价格", "product_search", "[\"P1\",\"P2\"]"),
+                round("订单", "旧订单详情", "query_order", "[\"O1\",\"O2\"]")));
+        when(products.findListByParam(any())).thenReturn(List.of(available));
+        when(orders.findListByParam(any())).thenReturn(List.of(owned, foreign));
+        List<Message> history = new AiHistoryContext(messages, products, orders, 2048).load(message);
+        assertThat(history).extracting(Message::getText)
+                .containsExactly("订单", "可引用订单ID [\"O1\"]", "商品", "可引用商品ID [\"P1\"]");
+        verify(products).findListByParam(argThat(query -> query.getStatus().equals(ProductStatusEnum.ON_SALE.getStatus())));
+        verify(orders).findListByParam(argThat(query -> message.getUserId().equals(query.getUserId())
+                && List.of(query.getExecuteOrderStatusList()).contains(OrderStatusEnum.DELETE.getStatus())));
+    }
+
+    private static AgentMessage round(String question, String answer, String type, String ids) {
+        AgentMessage message = new AgentMessage();
+        message.setUserMessage(question);
+        message.setAssistantMessage(answer);
+        message.setBizType(type);
+        message.setBizData(ids);
+        return message;
     }
 }

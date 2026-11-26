@@ -1,5 +1,8 @@
 package com.easymall.entity.query;
 
+import lombok.Getter;
+import lombok.Setter;
+
 import java.util.Date;
 
 
@@ -7,6 +10,15 @@ import java.util.Date;
  * 参数
  */
 public class AgentMessageQuery extends BaseParam {
+	/** 与 userId 一起限定历史和模型上下文的查询范围。 */
+	@Getter
+	@Setter
+	private String conversationId;
+
+	/** 受理消息时，在指定用户的指定会话内识别重复请求。 */
+	@Getter
+	@Setter
+	private String clientRequestId;
 
 
 	/**

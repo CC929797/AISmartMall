@@ -4,12 +4,19 @@ import com.easymall.entity.enums.LogisticsStatusEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
 import java.math.BigDecimal;
 import java.util.Date;
+import java.util.List;
+import lombok.Getter;
+import lombok.Setter;
 
 
 /**
  * 订单信息参数
  */
 public class OrderInfoQuery extends BaseParam {
+	/** 批量核对历史卡片引用的订单 ID，可与用户 ID、订单状态条件同时使用。 */
+	@Getter
+	@Setter
+	private List<String> orderIdList;
 
 	/** 后台订单页面允许的商品名称模糊条件，仅由请求 DTO 映射赋值。 */
 	private String productNameFuzzy;

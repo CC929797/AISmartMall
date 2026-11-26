@@ -23,13 +23,18 @@
 		<result column="biz_data" property="bizData"  />
 		<result column="error_code" property="errorCode" />
 		<result column="trace_id" property="traceId" />
+		<result column="conversation_id" property="conversationId" />
+		<result column="client_request_id" property="clientRequestId" />
+		<result column="completed_at" property="completedAt" />
+		<result column="execution_deadline_at" property="executionDeadlineAt" />
 	</resultMap>
 
 
 	<!-- 通用查询结果列-->
 	<sql id="base_column_list">
 		 a.message_id,a.assistant_message,a.user_message,a.send_time,a.user_id,
-		 a.status,a.biz_type,a.biz_data,a.error_code,a.trace_id
+		 a.status,a.biz_type,a.biz_data,a.error_code,a.trace_id,
+		 a.conversation_id,a.client_request_id,a.completed_at,a.execution_deadline_at
 	</sql>
 
 	<sql id="base_condition_filed">
@@ -47,6 +52,13 @@
 			</if>
 			<if test="query.userId != null and query.userId!=''">
 				 and  a.user_id = #{query.userId}
+			</if>
+			<!-- 与上面的 userId 条件一起限定会话边界，受理请求时还会用 clientRequestId 查重。 -->
+			<if test="query.conversationId != null">
+				 and a.conversation_id = #{query.conversationId}
+			</if>
+			<if test="query.clientRequestId != null">
+				 and a.client_request_id = #{query.clientRequestId}
 			</if>
 			<if test="query.status != null">
 				 and  a.status = #{query.status}
@@ -138,6 +150,9 @@
 			<if test="bean.traceId != null">
 				 trace_id,
 			</if>
+			<if test="bean.conversationId != null">conversation_id,</if>
+			<if test="bean.clientRequestId != null">client_request_id,</if>
+			<if test="bean.executionDeadlineAt != null">execution_deadline_at,</if>
 		 </trim>
 		 <trim prefix="values (" suffix=")" suffixOverrides="," >
 			<if test="bean.assistantMessage!=null">
@@ -164,6 +179,9 @@
 			<if test="bean.traceId != null">
 				 #{bean.traceId},
 			</if>
+			<if test="bean.conversationId != null">#{bean.conversationId},</if>
+			<if test="bean.clientRequestId != null">#{bean.clientRequestId},</if>
+			<if test="bean.executionDeadlineAt != null">#{bean.executionDeadlineAt},</if>
 		 </trim>
 	</insert>
 
@@ -305,13 +323,15 @@
 	</insert>
 
 	<!--多条件修改-->
+	<!-- 只允许当前仍处于回答中的消息写入终态，完成时间和最终结果在同一次更新中保存。 -->
 	<update id="finishActive">
 		UPDATE agent_message
 		SET status = #{bean.status},
 		    assistant_message = #{bean.assistantMessage,jdbcType=VARCHAR},
 		    biz_type = #{bean.bizType,jdbcType=VARCHAR},
 		    biz_data = #{bean.bizData,jdbcType=VARCHAR},
-		    error_code = #{bean.errorCode,jdbcType=VARCHAR}
+		    error_code = #{bean.errorCode,jdbcType=VARCHAR},
+		    completed_at = CURRENT_TIMESTAMP(6)
 		WHERE message_id = #{bean.messageId}
 		  AND user_id = #{bean.userId}
 		  AND status = #{activeStatus}

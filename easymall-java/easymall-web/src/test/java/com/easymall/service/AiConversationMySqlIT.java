@@ -1,0 +1,183 @@
+package com.easymall.service;
+
+import com.easymall.entity.enums.AgentMessageStatusEnum;
+import com.easymall.entity.po.AgentMessage;
+import com.easymall.exception.BusinessException;
+import com.easymall.mappers.AgentMessageMapper;
+import com.easymall.mappers.AiConversationMapper;
+import com.easymall.service.Impl.AgentMessageServiceImpl;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.mybatis.spring.SqlSessionFactoryBean;
+import org.mybatis.spring.SqlSessionTemplate;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.core.io.support.EncodedResource;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import org.springframework.jdbc.datasource.init.ScriptUtils;
+import org.springframework.transaction.annotation.EnableTransactionManagement;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/** 使用隔离 MySQL 验证真实事务下的迁移、会话归属、幂等受理和占用回收。 */
+@EnabledIfSystemProperty(named = "ai.mysql.integration", matches = "true")
+class AiConversationMySqlIT {
+    private static final Duration TIMEOUT = Duration.ofSeconds(60);
+
+    @Test
+    void migratesHistoryAndSerializesAcceptanceAndSlotRelease() throws Exception {
+        Path env = Path.of(System.getProperty("ai.mysql.env-file", "")).toAbsolutePath().normalize();
+        if (!env.toString().replace('\\', '/').endsWith("/runtime/phase0/baseline.env")) {
+            throw new IllegalArgumentException("Expected the isolated baseline configuration");
+        }
+        String password = Files.readAllLines(env, StandardCharsets.UTF_8).stream()
+                .filter(line -> line.startsWith("BASELINE_DB_PASSWORD="))
+                .map(line -> line.substring("BASELINE_DB_PASSWORD=".length()).strip()).findFirst().orElseThrow();
+        var dataSource = new DriverManagerDataSource(
+                "jdbc:mysql://127.0.0.1:13306/easymall_test?connectTimeout=2000&socketTimeout=10000",
+                "baseline", password);
+        JdbcTemplate jdbc = new JdbcTemplate(dataSource);
+        assertThat(jdbc.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("easymall_test");
+
+        Path migrations = env.getParent().getParent().getParent().resolve("easymall-java/db/migration");
+        String legacyOwner = owner();
+        boolean needsMigration = jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.tables
+                WHERE table_schema = DATABASE() AND table_name = 'ai_conversation'
+                """, Integer.class) == 0;
+        // 首次运行时放入尚未归入会话的样本，再执行迁移，便于核对旧记录是否保留。
+        if (needsMigration) {
+            if (jdbc.queryForObject("""
+                    SELECT COUNT(*) FROM information_schema.columns
+                    WHERE table_schema = DATABASE() AND table_name = 'agent_message' AND column_name = 'trace_id'
+                    """, Integer.class) == 0) {
+                apply(dataSource, migrations.resolve("V20261124_01__agent_message_execution.sql"));
+            }
+            jdbc.update("""
+                    INSERT INTO agent_message(user_id, user_message, assistant_message, status, send_time)
+                    VALUES (?, '旧问题', '旧回答', 2, NOW()), (?, '未完成的旧问题', NULL, 1, NOW())
+                    """, legacyOwner, legacyOwner);
+            int countBefore = jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class);
+            apply(dataSource, migrations.resolve("V20261125_01__ai_conversation.sql"));
+            assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class)).isEqualTo(countBefore);
+        }
+
+        try (var context = start(dataSource)) {
+            AiConversationService service = context.getBean(AiConversationService.class);
+            if (needsMigration) {
+                assertThat(service.list(legacyOwner)).singleElement().satisfies(conversation ->
+                        assertThat(conversation.getTitle()).isEqualTo("历史会话"));
+                assertThat(service.history(legacyOwner, null, 1, null).getList())
+                        .extracting(AgentMessage::getStatus).containsExactly(4, 2);
+                assertThat(service.history(legacyOwner, null, 1, null).getList().getLast().getAssistantMessage())
+                        .isEqualTo("旧回答");
+            }
+            String compatibilityOwner = owner();
+            assertThat(service.history(compatibilityOwner, null, 1, null).getList()).isEmpty();
+            AgentMessage legacySend = service.accept(compatibilityOwner, null, null, "旧版来信", TIMEOUT).message();
+            assertThat(service.history(compatibilityOwner, null, 1, null).getList())
+                    .extracting(AgentMessage::getMessageId).containsExactly(legacySend.getMessageId());
+            assertThat(service.cancel(compatibilityOwner, null, legacySend.getMessageId()).cancelled()).isTrue();
+
+            String owner = owner();
+            String foreign = owner();
+            String a = service.create(owner, "会话 A").getConversationId();
+            String b = service.create(owner, "会话 B").getConversationId();
+            String key = UUID.randomUUID().toString();
+
+            // 等两个线程都就绪后同时提交相同请求，检查它们是否得到同一消息 ID 和唯一的执行权。
+            var ready = new CountDownLatch(2);
+            Callable<AiConversationService.Acceptance> submit = () -> {
+                ready.countDown();
+                ready.await();
+                return service.accept(owner, a, key, "同一次发送", TIMEOUT);
+            };
+            AgentMessage first;
+            try (var pool = Executors.newFixedThreadPool(2)) {
+                var left = pool.submit(submit);
+                var right = pool.submit(submit);
+                var results = List.of(left.get(), right.get());
+                assertThat(results).extracting(AiConversationService.Acceptance::startExecution)
+                        .containsExactlyInAnyOrder(true, false);
+                first = results.getFirst().message();
+                assertThat(results.getLast().message().getMessageId()).isEqualTo(first.getMessageId());
+            }
+            assertThatThrownBy(() -> service.accept(owner, a, key, "不同正文", TIMEOUT))
+                    .isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.accept(owner, a, UUID.randomUUID().toString(), "繁忙", TIMEOUT))
+                    .isInstanceOf(BusinessException.class);
+            assertThat(service.accept(owner, b, key, "允许相同 ID 用于另一会话", TIMEOUT).startExecution()).isTrue();
+            assertThat(service.history(owner, a, 1, null).getList())
+                    .extracting(AgentMessage::getMessageId).containsExactly(first.getMessageId());
+
+            assertThat(service.list(foreign)).isEmpty();
+            assertThatThrownBy(() -> service.history(foreign, a, 1, null)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.archive(foreign, a)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.accept(foreign, a, key, "跨用户", TIMEOUT)).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.read(foreign, first.getMessageId())).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.cancel(foreign, a, first.getMessageId())).isInstanceOf(BusinessException.class);
+            assertThatThrownBy(() -> service.cancel(owner, b, first.getMessageId())).isInstanceOf(BusinessException.class);
+            assertThat(service.cancel(owner, a, first.getMessageId()).cancelled()).isTrue();
+
+            // 用即时过期的截止时间模拟进程中断后的遗留占用，再验证迟到的结果无法清掉新消息。
+            AgentMessage expired = service.accept(owner, a, UUID.randomUUID().toString(),
+                    "模拟进程中断", Duration.ZERO).message();
+            AgentMessage latest = service.accept(owner, a, UUID.randomUUID().toString(), "恢复后发送", TIMEOUT).message();
+            assertThat(service.read(owner, expired.getMessageId()).getStatus()).isEqualTo(4);
+            assertThat(service.finish(first, AgentMessageStatusEnum.COMPLETE, null, "迟到回答", null, null)).isFalse();
+            assertThat(service.list(owner)).filteredOn(conversation -> a.equals(conversation.getConversationId()))
+                    .singleElement().satisfies(conversation -> assertThat(conversation.getActiveMessageId())
+                            .isEqualTo(latest.getMessageId()));
+            assertThat(service.finish(latest, AgentMessageStatusEnum.COMPLETE, null, "最终结果", null, null)).isTrue();
+            assertThat(service.read(owner, latest.getMessageId()).getCompletedAt()).isNotNull();
+            service.archive(owner, a);
+            assertThat(service.history(owner, a, 1, null).getList()).hasSize(3);
+            assertThatThrownBy(() -> service.accept(owner, a, UUID.randomUUID().toString(), "归档后发送", TIMEOUT))
+                    .isInstanceOf(BusinessException.class);
+        }
+    }
+
+    private static AnnotationConfigApplicationContext start(DriverManagerDataSource dataSource) throws Exception {
+        SqlSessionFactoryBean factory = new SqlSessionFactoryBean();
+        factory.setDataSource(dataSource);
+        factory.setMapperLocations(new ClassPathResource("com/easymall/mappers/AiConversationMapper.xml"),
+                new ClassPathResource("com/easymall/mappers/AgentMessageMapper.xml"));
+        SqlSessionTemplate session = new SqlSessionTemplate(factory.getObject());
+        var context = new AnnotationConfigApplicationContext();
+        context.register(TxConfig.class, AiConversationService.class, AgentMessageServiceImpl.class);
+        context.registerBean(DataSourceTransactionManager.class, () -> new DataSourceTransactionManager(dataSource));
+        context.registerBean("agentMessageMapper", AgentMessageMapper.class, () -> session.getMapper(AgentMessageMapper.class));
+        context.registerBean(AiConversationMapper.class, () -> session.getMapper(AiConversationMapper.class));
+        context.refresh();
+        return context;
+    }
+
+    private static void apply(DriverManagerDataSource dataSource, Path migration) throws Exception {
+        try (var connection = dataSource.getConnection()) {
+            ScriptUtils.executeSqlScript(connection, new EncodedResource(new FileSystemResource(migration), StandardCharsets.UTF_8));
+        }
+    }
+
+    private static String owner() {
+        return "AI14" + UUID.randomUUID().toString().substring(0, 6);
+    }
+
+    @Configuration
+    @EnableTransactionManagement
+    static class TxConfig {}
+}

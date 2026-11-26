@@ -1,6 +1,7 @@
 package com.easymall.service;
 
 import java.util.List;
+import java.util.Date;
 
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.query.AgentMessageQuery;
@@ -78,6 +79,19 @@ public interface AgentMessageService {
 	 * @return 保存后的回答中消息
 	 */
 	AgentMessage saveMessage(String userId,String userMessage);
+
+	/**
+	 * 在会话受理事务中保存一条回答中的消息，并取得后续占用会话所需的自增 ID。
+	 *
+	 * @param userId 发起用户 ID
+	 * @param userMessage 提问正文
+	 * @param conversationId 所属会话 UUID
+	 * @param clientRequestId 同一次发送在网络重试时沿用的编号
+	 * @param executionDeadlineAt 回收超期占用时使用的截止时间
+	 * @return 已保存并填充消息 ID 的记录
+	 */
+	AgentMessage saveMessage(String userId, String userMessage, String conversationId,
+	                         String clientRequestId, Date executionDeadlineAt);
 
 	/**
 	 * 仅在指定用户的消息仍处于回答中时写入终态。
