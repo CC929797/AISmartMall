@@ -116,4 +116,15 @@ public interface AgentMessageService {
 	 * @return 本次调用是否成功写入取消状态
 	 */
     boolean cancelMessage(String userId, Integer messageId);
+
+	/**
+	 * 根据持久化状态确认指定消息仍处于回答中，并且仍占用它所属的会话。
+	 */
+	boolean isExecutionActive(AgentMessage message);
+
+	/**
+	 * 读取一批截止时间已到且仍占用会话的消息。
+	 * 查询结果只是恢复候选，实际终态由会话事务决定。
+	 */
+	List<AgentMessage> findExpiredExecutions(int limit);
 }

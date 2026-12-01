@@ -1,11 +1,15 @@
 package com.easymall.service;
 
+import com.easymall.commonent.RedisComponent;
+import com.easymall.component.ChatComponent;
+import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.exception.BusinessException;
 import com.easymall.mappers.AgentMessageMapper;
 import com.easymall.mappers.AiConversationMapper;
 import com.easymall.service.Impl.AgentMessageServiceImpl;
+import com.easymall.websocket.message.MessageHandler;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.mybatis.spring.SqlSessionFactoryBean;
@@ -33,6 +37,9 @@ import java.util.concurrent.Executors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 
 /** 使用隔离 MySQL 验证真实事务下的迁移、会话归属、幂等受理和占用回收。 */
 @EnabledIfSystemProperty(named = "ai.mysql.integration", matches = "true")
@@ -75,6 +82,13 @@ class AiConversationMySqlIT {
             int countBefore = jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class);
             apply(dataSource, migrations.resolve("V20261125_01__ai_conversation.sql"));
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM agent_message", Integer.class)).isEqualTo(countBefore);
+        }
+        if (jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.statistics
+                WHERE table_schema = DATABASE() AND table_name = 'agent_message'
+                  AND index_name = 'idx_agent_message_execution_deadline'
+                """, Integer.class) == 0) {
+            apply(dataSource, migrations.resolve("V20261129_01__ai_execution_recovery_index.sql"));
         }
 
         try (var context = start(dataSource)) {
@@ -149,6 +163,35 @@ class AiConversationMySqlIT {
             assertThat(service.history(owner, a, 1, null).getList()).hasSize(3);
             assertThatThrownBy(() -> service.accept(owner, a, UUID.randomUUID().toString(), "归档后发送", TIMEOUT))
                     .isInstanceOf(BusinessException.class);
+
+            // 单独准备一个会话，先验证满载时的受理事务，再验证重启后的超期恢复。
+            String recovery = service.create(owner, "模拟重启恢复").getConversationId();
+            assertThatThrownBy(() -> service.accept(owner, recovery, UUID.randomUUID().toString(), "容量已满", TIMEOUT,
+                    () -> { throw new BusinessException("购物助手暂时繁忙"); })).isInstanceOf(BusinessException.class);
+            assertThat(service.history(owner, recovery, 1, null).getList()).isEmpty();
+            String recoverKey = UUID.randomUUID().toString();
+            AgentMessage waiting = service.accept(owner, recovery, recoverKey, "超期前已受理", Duration.ZERO).message();
+            assertThat(service.isExecutionActive(waiting)).isTrue();
+            // 直接触发恢复任务，前置校验通过 JDBC 读取，避免 GET 或历史查询触发被动回收。
+            assertThat(jdbc.queryForObject("SELECT status FROM agent_message WHERE message_id = ?", Integer.class,
+                    waiting.getMessageId())).isEqualTo(1);
+            var limits = new AiExecutionProperties();
+            var transport = mock(MessageHandler.class);
+            // 使用空注册表模拟重启，数据库中的消息和截止时间仍可供恢复任务读取。
+            var recoveryJob = new AiExecutionService(service, mock(ChatComponent.class), mock(RedisComponent.class),
+                    transport, new AiTaskRegistry(limits), limits);
+            recoveryJob.recoverExpiredMessages();
+            recoveryJob.recoverExpiredMessages();
+            assertThat(service.isExecutionActive(waiting)).isFalse();
+            AgentMessage recovered = service.read(owner, waiting.getMessageId());
+            assertThat(recovered.getStatus()).isEqualTo(4);
+            assertThat(recovered.getErrorCode()).isEqualTo("EXECUTION_TIMEOUT");
+            assertThat(service.list(owner)).filteredOn(conversation -> recovery.equals(conversation.getConversationId()))
+                    .singleElement().satisfies(conversation -> assertThat(conversation.getActiveMessageId()).isNull());
+            verify(transport).sendMessage(argThat(event -> waiting.getMessageId().equals(event.getMessageId())
+                    && event.getStatus() == 4));
+            assertThat(service.accept(owner, recovery, recoverKey, "超期前已受理", TIMEOUT,
+                    () -> { throw new AssertionError("重复请求不应重新申请容量"); }).startExecution()).isFalse();
         }
     }
 

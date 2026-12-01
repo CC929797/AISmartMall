@@ -1,6 +1,8 @@
 package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.configuration.AiExecutionProperties;
+import com.easymall.configuration.AiStreamCancellation;
 import com.easymall.entity.constants.Constants;
 import com.easymall.entity.dto.OrderToolTarget;
 import com.easymall.entity.dto.ToolResult;
@@ -15,6 +17,9 @@ import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.query.OrderInfoQuery;
 import com.easymall.entity.query.ProductInfoQuery;
+import com.easymall.service.AiStageRunner;
+import com.easymall.service.AiStageRunner.Phase;
+import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.OrderInfoService;
 import com.easymall.service.ProductInfoService;
 import com.easymall.task.RagDataTask;
@@ -49,7 +54,8 @@ import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
 /**
- * 识别用户意图并执行对应的查询或回答，供 AI 执行服务统一处理最终结果。
+ * 组织一次 AI 回答的业务流程，根据意图选择商品搜索、订单查询、操作指引或普通对话。
+ * 每个耗时步骤交给阶段执行器管理取消与超时，最终将响应内容交给 AiExecutionService 落库。
  */
 @Component
 public class ChatComponent {
@@ -60,6 +66,10 @@ public class ChatComponent {
 
     @Resource
     private AiHistoryContext historyContext;
+    @Resource
+    private AiStageRunner stages;
+    @Resource
+    private AiExecutionProperties limits;
     @Resource
     private ChatClient chatClient;
     @Lazy
@@ -77,42 +87,34 @@ public class ChatComponent {
     private boolean modelLogSummary;
 
     /**
-     * 根据结构化意图选择回答分支。意图识别结束后，先检查消息是否已经取消。
+     * 根据结构化意图选择回答分支。每个耗时阶段由执行器检查持久化状态和剩余时间。
      *
      * @param message 已保存的用户消息
+     * @param execution 本次执行的取消句柄
      * @param sendChunk 普通问答的正文分片回调
      * @return 完整回答，消息已取消时为空
      */
-    public Mono<Answer> answer(AgentMessage message, Consumer<String> sendChunk) {
-        // AI回答的步骤：
-        // 1.分析用户意图
-        // 2.根据意图执行对应的操作
-        // 3.返回AI的回答
-        return Mono.defer(() -> {
-            // 订阅时只加载一次会话历史。意图识别与后续普通问答共用这份历史，各自拼接本次提示词。
-            List<Message> history = historyContext.load(message);
-            // 分析用户意图
-            return Mono.fromCallable(() -> analyzeIntent(message, history)).flatMap(result -> {
-                // 在Redis中查询是否取消了消息
-                if (redisComponent.hasCancelMessage(message.getUserId(), message.getMessageId())) {
-                    return Mono.empty();
-                }
-                // 根据识别的意图执行对应的操作
-                return switch (result.intent()) {
-                    // 搜索商品
-                    case PRODUCT_SEARCH -> Mono.fromCallable(() -> searchProduct(message, result.data()));
-                    // 查询订单
-                    case QUERY_ORDER -> Mono.fromCallable(() -> queryOrder(message, result.target()));
-                    // 订单操作(退款、取消订单、确认收货、商品评价、查询物流)
-                    case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
-                            Mono.just(orderGuidance(result.intent(), result.target()));
-                    // 其他情况
-                    case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
-                    // 普通对话
-                    case CHAT -> chat(message, history, sendChunk);
-                };
-            });
-        });
+    public Mono<Answer> answer(AgentMessage message, Execution execution, Consumer<String> sendChunk) {
+        // 历史读取属于查询阶段。只加载一次，意图识别和普通问答复用同一份上下文。
+        // 限制AI等待历史查询结果时间，如果超出默认的10秒，则查询超时
+        return stages.blocking(message, execution, Phase.QUERY, () -> historyContext.load(message))
+                // 意图识别属于意图阶段。每个阶段开始前会重新核对活动状态。
+                // 如果意图识别超过15分钟，就算超时
+                .flatMap(history -> stages.blocking(message, execution, Phase.INTENT, () -> analyzeIntent(message, history))
+                        .flatMap(result -> switch (result.intent()) {
+                            // 商品搜索
+                            case PRODUCT_SEARCH -> searchProduct(message, execution, result.data());
+                            // 订单查询
+                            case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
+                                    () -> queryOrder(message, result.target()));
+                            // 订单操作指导
+                            case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
+                                    Mono.just(orderGuidance(result.intent(), result.target()));
+                            // 其他对话
+                            case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
+                            // 普通对话
+                            case CHAT -> chat(message, execution, history, sendChunk);
+                        }));
     }
 
     /**
@@ -134,20 +136,31 @@ public class ChatComponent {
     }
 
     /**
-     * 搜索商品
-     * @param message 用户消息
-     * @param keyword 搜索关键词
-     * @return 搜索结果
+     * 商品召回、模型筛选和查商品详情作为独立阶段运行。
+     * 每个阶段开始前会重新核对活动状态。比如检索期间收到取消，结束检索后不会再发起商品筛选调用。
      */
-    private Answer searchProduct(AgentMessage message, String keyword) {
+    private Mono<Answer> searchProduct(AgentMessage message, Execution execution, String keyword) {
         // 用用户原文检索向量库，提取出的关键词用于模型在已召回的商品中筛选。
         String selectionQuery = keyword == null || keyword.isBlank() ? message.getUserMessage() : keyword;
-        // 对用户原文进行向量检索，获取候选商品，检索增强，过滤掉无关商品
-        List<Document> documents = retrieve(message.getUserMessage(), RagDataTypeEnum.PRODUCT, 0.45, 30);
-        if (documents.isEmpty()) {
-            return Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of());
-        }
-        // 过滤出候选商品中，用户原文中提到的商品 ID
+        // 检索商品向量数据库，返回相似度最高的30个商品
+        // 如果超出相似检索向量数据库的默认时间，则为超时
+        return stages.blocking(message, execution, Phase.RETRIEVAL, () -> retrieve(message.getUserMessage(), RagDataTypeEnum.PRODUCT, 0.45, 30))
+                .flatMap(documents -> documents.isEmpty()
+                        // 如果检索结果为空，返回空卡片
+                        ? Mono.just(Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of()))
+                        // 如果检索结果不为空，根据所检索到的Documents和利用关键词调用模型进行商品筛选，并判断在此期间如果筛选商品时间超过40秒则为超时
+                        : stages.blocking(message, execution, Phase.GENERATION, () -> selectProducts(documents, selectionQuery))
+                                .flatMap(ids -> ids.isEmpty()
+                                        ? Mono.just(Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of()))
+                                        // 如果筛选结果不为空，把AI筛选出的商品 ID 交给数据库查询，并判断在此期间如果封装成卡片时间超过10秒则为超时
+                                        : stages.blocking(message, execution, Phase.QUERY, () -> productCards(ids))));
+    }
+
+    /**
+     * 把本次召回的文档交给模型筛选，只保留命中候选集的商品 ID。
+     */
+    private List<String> selectProducts(List<Document> documents, String selectionQuery) {
+        // 记录本次召回实际出现的商品 ID，供解析模型响应时校验。
         Set<String> allowedIds = documents.stream().map(document -> document.getMetadata().get("productId"))
                 .filter(String.class::isInstance).map(String.class::cast).collect(Collectors.toSet());
         // 拼接提示词信息
@@ -164,11 +177,14 @@ public class ChatComponent {
             throw new AnswerException("INVALID_PRODUCT_RESPONSE", null);
         }
         // 只采纳本次召回中存在的 ID，并回查数据库确认商品仍在售。
-        List<String> productIds = candidates.stream().map(ProductCandidate::productId)
+        return candidates.stream().map(ProductCandidate::productId)
                 .filter(allowedIds::contains).distinct().toList();
-        if (productIds.isEmpty()) {
-            return Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of());
-        }
+    }
+
+    /**
+     * 根据筛选后的 ID 回查当前在售商品，组装一次性返回的商品卡片。
+     */
+    private Answer productCards(List<String> productIds) {
         ProductInfoQuery query = new ProductInfoQuery();
         query.setProductIdList(productIds);
         query.setStatus(ProductStatusEnum.ON_SALE.getStatus());
@@ -228,31 +244,65 @@ public class ChatComponent {
     }
 
     /**
-     * 拼接有效的 FAQ 与历史消息，边推送正文分片边累积完整回答。
+     * 先检索有效的 FAQ，再进入独立的生成阶段。
+     * 生成阶段将 FAQ、已整理的会话历史与当前问题一起交给模型。
      */
-    private Mono<Answer> chat(AgentMessage message, List<Message> history, Consumer<String> sendChunk) {
-        // 根据用户消息检索有效的 FAQ
-        String references = retrieve(message.getUserMessage(), RagDataTypeEnum.FAQ, 0.5, 15)
-                .stream().map(Document::getText).distinct().collect(Collectors.joining("\n\n"));
-        if (references.isBlank()) {
-            references = "知识库当中暂无相关内容";
-        }
-        // FAQ 参考内容和当前提问放在本次提示词中，复用前面已经截断的历史。
-        List<Message> context = withPrompt(history,
-                String.format(getPromptTemplate(PromptTypeEnum.CHAT), references, message.getUserMessage()));
+    private Mono<Answer> chat(AgentMessage message, Execution execution, List<Message> history, Consumer<String> sendChunk) {
+        // 检索有效的 FAQ
+        // 如果超出相似检索向量数据库的默认时间15秒，则为超时
+        return stages.blocking(message, execution, Phase.RETRIEVAL,
+                        () -> retrieve(message.getUserMessage(), RagDataTypeEnum.FAQ, 0.5, 15)
+                                .stream().map(Document::getText).distinct().collect(Collectors.joining("\n\n")))
+                .flatMap(references -> stages.run(message, execution, Phase.GENERATION, () -> {
+                    // 拼接提示词：把CHAT的提示词和用户问题添加到历史记录后面
+                    List<Message> context = withPrompt(history, String.format(getPromptTemplate(PromptTypeEnum.CHAT),
+                            references.isBlank() ? "知识库当中暂无相关内容" : references, message.getUserMessage()));
+                    return streamReply(context, sendChunk);
+                }));
+    }
 
-        // 调用AI大模型进行对话，最后返回完整回答
-        return call("CHAT_MODEL_FAILED", () -> request().messages(context).stream().content())
-                .filter(text -> !text.isEmpty())
+    /**
+     * 流式分片边推送边拼成完整正文，最终使用同一份正文构造落库结果。
+     * 达到本地长度上限时，保留允许展示的内容并停止消费上游，以免继续占用模型流。
+     * @param context 提示词，包含历史记录、当前问题和CHAT提示词
+     * @param sendChunk 推送分片
+     */
+    private Mono<Answer> streamReply(List<Message> context, Consumer<String> sendChunk) {
+        StringBuilder answer = new StringBuilder();
+        //获取最大的输出字符数12000
+        int maxChars = limits.getMaxOutputChars();
+
+        return AiStreamCancellation.closeConnectionOnCancel(
+                // 调用AI大模型进行生成.边生成边输出
+                        call("CHAT_MODEL_FAILED", () -> request().messages(context).stream().content()))
+                // 供应商的生成上限之外，本地再限制累计正文。达到上限就结束并释放上游订阅。
+                // 每次输出的话需要判断是否超过最大字符数限制
+                .<String>handle((chunk, sink) -> {
+                    int end = Math.min(chunk.length(), maxChars - answer.length());
+                    // 汉字通常占一个 Java 字符，部分表情占两个。截断时避免留下半个代理对。
+                    if (end < chunk.length() && end > 0 && Character.isHighSurrogate(chunk.charAt(end - 1))) {
+                        end--;
+                    }
+                    if (end > 0) {
+                        String text = chunk.substring(0, end);
+                        answer.append(text);
+                        sink.next(text);
+                    }
+                    if (end < chunk.length() || answer.length() >= maxChars) {
+                        sink.complete();
+                    }
+                })
+                // 边输出边推送分片
                 .doOnNext(sendChunk)
-                .collect(StringBuilder::new, StringBuilder::append)
                 .onErrorMap(error -> new AnswerException("CHAT_MODEL_FAILED", error))
-                .map(answer -> {
-                    if (answer.toString().isBlank()) {
+                // 直到分片流正常结束，才把累积正文封装成完整回答。
+                .then(Mono.fromSupplier(() -> {
+                    String text = answer.toString();
+                    if (text.isBlank()) {
                         throw new AnswerException("EMPTY_CHAT_RESPONSE", null);
                     }
-                    return Answer.chat(answer.toString());
-                });
+                    return Answer.chat(text);
+                }));
     }
 
     /**
@@ -328,7 +378,9 @@ public class ChatComponent {
         return chatClient.prompt().system(systemPrompt).advisors(new LoggerAdvisor(modelLogSummary));
     }
 
-    /** 复制共享的历史列表，再把本步骤的提示词作为最后一条用户消息加入。 */
+    /**
+     * 复制共享的历史列表，再把本步骤的提示词作为最后一条用户消息加入。
+     */
     private List<Message> withPrompt(List<Message> history, String prompt) {
         List<Message> context = new ArrayList<>(history);
         context.add(new UserMessage(prompt));
@@ -343,13 +395,25 @@ public class ChatComponent {
      * @param errorCode 错误码
      */
     public record Answer(String bizType, String text, String bizData, String errorCode) {
+        /**
+         * 可落库的普通文本答复
+         * @param text AI回复内容
+         * @return 答复
+         */
         private static Answer chat(String text) {
             return new Answer(UserIntentEnum.CHAT.getKey(), text, null, null);
         }
 
+        /**
+         * 可落库的卡片答复
+         * @param type 意图
+         * @param cards 卡片列表
+         * @param ids 卡片对应的业务 ID 列表
+         * @return 答复
+         */
         private static Answer card(UserIntentEnum type, List<?> cards, List<String> ids) {
-            return new Answer(type.getKey(), JsonUtils.convertObj2Json(cards),
-                    ids.isEmpty() ? null : JsonUtils.convertObj2Json(ids), null);
+            // 将卡片列表和业务 ID 列表转换为 JSON 字符串
+            return new Answer(type.getKey(), JsonUtils.convertObj2Json(cards), ids.isEmpty() ? null : JsonUtils.convertObj2Json(ids), null);
         }
     }
 

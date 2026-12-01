@@ -32,6 +32,11 @@
             <artifactId>spring-ai-starter-model-openai</artifactId>
         </dependency>
 
+        <dependency>
+            <groupId>io.projectreactor.netty</groupId>
+            <artifactId>reactor-netty-http</artifactId>
+        </dependency>
+
         <!--es 向量数据库-->
         <dependency>
             <groupId>org.springframework.ai</groupId>

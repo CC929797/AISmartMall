@@ -203,4 +203,21 @@ public class AgentMessageServiceImpl implements AgentMessageService {
 		// 取消消息，更改数据库中此消息的状态
 		return finishMessage(userId, messageId, AgentMessageStatusEnum.CANCEL, null, "用户取消", null, null);
 	}
+
+	/**
+	 * 常规 AI 阶段的有效性检查使用 NORMAL，也就是仍处于回答中的数据库状态。
+	 */
+	@Override
+	public boolean isExecutionActive(AgentMessage message) {
+		return agentMessageMapper.isExecutionActive(message, AgentMessageStatusEnum.NORMAL.getStatus());
+	}
+
+	/**
+	 * 查询超期但仍活动的消息，批次和状态约束由 Mapper 传给 SQL。
+	 */
+	@Override
+	public List<AgentMessage> findExpiredExecutions(int limit) {
+		// 截止时间和扫描上界使用相同的 JDBC 时间转换，避免 JVM 与 MySQL 会话时区不同时漏扫。
+		return agentMessageMapper.selectExpiredExecutions(AgentMessageStatusEnum.NORMAL.getStatus(), new Date(), limit);
+	}
 }

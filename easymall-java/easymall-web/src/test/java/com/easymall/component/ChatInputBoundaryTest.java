@@ -1,10 +1,12 @@
 package com.easymall.component;
 
+import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.exception.BusinessException;
 import com.easymall.security.CurrentUser;
 import com.easymall.service.AiConversationService;
 import com.easymall.commonent.RedisComponent;
 import com.easymall.service.AiExecutionService;
+import com.easymall.service.AiTaskRegistry;
 import com.easymall.websocket.message.MessageHandler;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -24,7 +26,10 @@ class ChatInputBoundaryTest {
     void setUp() {
         messages = mock(AiConversationService.class);
         redis = mock(RedisComponent.class);
-        component = new AiExecutionService(messages, mock(ChatComponent.class), redis, mock(MessageHandler.class), 60);
+        // 使用真实的本地任务注册表，非法输入仍应在进入会话受理和 Redis 之前被拒绝。
+        AiExecutionProperties limits = new AiExecutionProperties();
+        component = new AiExecutionService(messages, mock(ChatComponent.class), redis, mock(MessageHandler.class),
+                new AiTaskRegistry(limits), limits);
     }
 
     @Test

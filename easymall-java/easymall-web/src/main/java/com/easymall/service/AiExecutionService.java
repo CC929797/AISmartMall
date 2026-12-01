@@ -4,9 +4,9 @@ import com.easymall.commonent.RedisComponent;
 import com.easymall.component.ChatComponent;
 import com.easymall.component.ChatComponent.Answer;
 import com.easymall.component.ChatComponent.AnswerException;
+import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.dto.MessageSendDTO;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
-import com.easymall.entity.enums.ExecutorServiceSignletionEnum;
 import com.easymall.entity.enums.MessageOutPutTypeEnum;
 import com.easymall.entity.enums.ResponseCodeEnum;
 import com.easymall.entity.po.AgentMessage;
@@ -14,46 +14,43 @@ import com.easymall.exception.BusinessException;
 import com.easymall.security.CurrentUser;
 import com.easymall.validation.AiCommentInputs;
 import com.easymall.websocket.message.MessageHandler;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Qualifier;
-import org.springframework.beans.factory.annotation.Value;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import reactor.core.publisher.Mono;
-import reactor.core.scheduler.Scheduler;
 import reactor.core.scheduler.Schedulers;
 
-import java.net.SocketTimeoutException;
-import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.TimeoutException;
 
 /**
- * 用户端 AI 消息的执行入口，负责异步调度、超时控制、终态落库和消息推送。
+ * 用户端 AI 消息的执行入口，串联受理事务、本地任务登记、阶段执行和结果推送。
+ * <p>数据库记录会话占用和最终状态，本地注册表管理线程池任务及模型订阅的取消。
+ * 用户取消、模型完成、超时和后台恢复都根据数据库终态更新结果决定是否推送。</p>
  */
 @Service
 @Slf4j
 public class AiExecutionService {
-    private static final Scheduler AI_SCHEDULER =
-            Schedulers.fromExecutor(ExecutorServiceSignletionEnum.INSTANCE.getExecutorService());
-
     private final AiConversationService conversations;
     private final ChatComponent chat;
     private final RedisComponent redis;
     private final MessageHandler transport;
+    private final AiTaskRegistry tasks;
+    private final AiExecutionProperties limits;
     private final Duration executionTimeout;
 
     public AiExecutionService(AiConversationService conversations, ChatComponent chat, RedisComponent redis,
                               @Qualifier("messageHandler4Redis") MessageHandler transport,
-                              @Value("${ai.execution.timeout-seconds:60}") long timeoutSeconds) {
-        if (timeoutSeconds < 1) {
-            throw new IllegalArgumentException("AI执行超时秒数必须为正数");
-        }
+                              AiTaskRegistry tasks, AiExecutionProperties limits) {
         this.conversations = conversations;
         this.chat = chat;
         this.redis = redis;
         this.transport = transport;
-        this.executionTimeout = Duration.ofSeconds(timeoutSeconds);
+        this.tasks = tasks;
+        this.limits = limits;
+        this.executionTimeout = Duration.ofSeconds(limits.getTimeoutSeconds());
     }
 
     /**
@@ -75,28 +72,56 @@ public class AiExecutionService {
         //校验用户的输入信息和用户ID
         AiCommentInputs.requireMessage(user.userId(), text);
 
-        // 会话服务先提交消息和活动占用。只有本次首次受理成功时才调度模型，重试直接返回原消息。
-        AiConversationService.Acceptance acceptance = conversations.accept(user.userId(), conversationId, clientRequestId, text, executionTimeout);
+        // 先准备本地执行对象，是否需要申请容量由会话事务查重后决定。
+        AiTaskRegistry.Execution execution = tasks.prepare(user.userId());
+        AiConversationService.Acceptance acceptance;
+        try {
+            // 数据库先查重和检查会话，再为新请求预留容量。事务失败则归还预留。
+            acceptance = conversations.accept(user.userId(), conversationId, clientRequestId, text, executionTimeout, execution::reserve);
+        } catch (RuntimeException failure) {
+            execution.close();
+            throw failure;
+        }
         AgentMessage message = acceptance.message();
         if (!acceptance.startExecution()) {
+            // 重试只返回原消息快照，避免重复调度和重复占用名额。
             return message;
         }
 
-        //启动异步执行
-        Mono.defer(() -> chat.answer(message, chunk -> send(message, MessageOutPutTypeEnum.OUTPUTTING,
-                        AgentMessageStatusEnum.NORMAL.getStatus(), null, chunk, null)))
-                .subscribeOn(AI_SCHEDULER)
-                // 超时从订阅开始计时，等待线程池执行的时间也计入。
-                .timeout(executionTimeout)
-                // 终态回调需要访问数据库，切换线程以免阻塞模型回调或超时计时线程。
-                .publishOn(Schedulers.boundedElastic())
-                // 终态回调：完成或失败
-                .subscribe(answer -> complete(message, answer), error -> fail(message, error));
+        try {
+            // 事务已提交并取得消息 ID，先登记再订阅。前端取消时可按消息 ID 找到这次执行。
+            execution.register(message.getMessageId());
+            Duration remaining = AiStageRunner.remaining(message);
+            execution.bind(Mono.defer(() -> chat.answer(message, execution, chunk -> {
+                        // 流式分片先查本地取消标记，终态仍以数据库为准。
+                        if (!execution.stopped()) {
+                            send(message, MessageOutPutTypeEnum.OUTPUTTING,
+                                    AgentMessageStatusEnum.NORMAL.getStatus(), null, chunk, null);
+                        }
+                    }))
+                    // 沿用受理时写入的绝对截止时间，把受理后的等待也计入总用时。
+                    .timeout(remaining.isNegative() ? Duration.ZERO : remaining,
+                            Mono.error(new AiStageRunner.DeadlineExceeded(AiConversationService.TIMEOUT_CODE)))
+                    // 终态落库独立于模型和检索的阻塞队列。
+                    .publishOn(Schedulers.boundedElastic())
+                    // 阶段因消息已终结而返回空时，无需再次写入。仍活动的空回答按异常收尾。
+                    .switchIfEmpty(Mono.defer(() -> conversations.isExecutionActive(message)
+                            ? Mono.error(new IllegalStateException("AI execution returned no answer")) : Mono.empty()))
+                    // 成功、失败、超时和取消均在响应式链路结束时清理登记并归还名额。
+                    .doFinally(signal -> execution.close())
+                    .subscribe(answer -> complete(message, answer), failure -> fail(message, failure)));
+        } catch (RuntimeException failure) {
+            // 已受理但登记或启动失败时，先尝试记录终态，再清理本地任务。
+            fail(message, failure);
+            execution.close();
+        }
         return message;
     }
 
     /**
-     * 尝试取消本人正在执行的消息。如果完成或失败已先落库，返回数据库里的实际终态。
+     * 尝试取消本人正在执行的消息。事务先校验归属并竞争取消终态。
+     * 只有成功写入取消并释放会话占用的请求才会撤销本地订阅，记录取消阶段并推送结果。
+     * 如果完成或失败已经落库，返回数据库中的实际快照。
      */
     public AgentMessage cancelMessage(String userId, String conversationId, Integer messageId) {
         // 校验用户身份和消息 ID
@@ -105,6 +130,9 @@ public class AiExecutionService {
         AiConversationService.Cancellation result = conversations.cancel(userId, conversationId, messageId);
         AgentMessage stored = result.message();
         if (result.cancelled()) {
+            // 先停止本地执行，再通过 Redis 通知，避免通知故障影响对模型订阅的取消。
+            String phase = tasks.cancel(messageId);
+            log.info("AI消息已取消 traceId={} messageId={} phase={}", stored.getTraceId(), messageId, phase);
             // 成功写入取消终态并释放占用后，再设置短期 Redis 标记，供转发层拦截迟到的分片。
             try {
                 // 在Redis设置取消标记
@@ -117,6 +145,35 @@ public class AiExecutionService {
                     stored.getAssistantMessage(), stored.getErrorCode());
         }
         return stored;
+    }
+
+    /**
+     * 在独立调度器中分批扫描已超过总截止时间的活动消息。
+     * 扫描只找候选，具体是否由本轮写入终态由会话事务再次确认。
+     * 终态提交后再取消本地句柄并推送，重启前留下的任务也可以用同样的方式收尾。
+     */
+    @Scheduled(fixedDelayString = "${ai.execution.recovery-interval-ms:5000}", scheduler = "aiRecoveryScheduler")
+    public void recoverExpiredMessages() {
+        // 查询已过期的执行消息
+        for (AgentMessage message : conversations.findExpiredExecutions(limits.getRecoveryBatchSize())) {
+            try {
+                // 把过期的会话变为超时
+                if (conversations.recoverExpired(message)) {
+                    tasks.cancel(message.getMessageId());
+                    send(message, MessageOutPutTypeEnum.ERROR, AgentMessageStatusEnum.TIMED_OUT.getStatus(),
+                            null, AiConversationService.TIMEOUT_TEXT, AiConversationService.TIMEOUT_CODE);
+                }
+            } catch (RuntimeException failure) {
+                // 记录单条恢复失败的原因，并继续处理本批的其他候选。
+                logFailure(message, "EXECUTION_RECOVERY_FAILED", failure);
+            }
+        }
+    }
+
+    /** Web 关闭时停止受理后续任务并撤销仍登记的本地订阅。 */
+    @PreDestroy
+    void stopExecutions() {
+        tasks.shutdown();
     }
 
     /**
@@ -145,8 +202,9 @@ public class AiExecutionService {
 
     private void fail(AgentMessage message, Throwable error, String code) {
         logFailure(message, code, error);
-        boolean timedOut = "EXECUTION_TIMEOUT".equals(code);
-        String userMessage = timedOut ? "回答超时，请重新发送。" : switch (code) {
+        // 不同阶段的超时使用各自的错误码，共用超时状态和面向用户的提示。
+        boolean timedOut = code.endsWith("_TIMEOUT");
+        String userMessage = timedOut ? AiConversationService.TIMEOUT_TEXT : switch (code) {
             case "INVALID_INTENT_RESPONSE", "INVALID_PRODUCT_RESPONSE", "EMPTY_CHAT_RESPONSE" ->
                     "暂时无法生成有效回答，请换一种说法再试。";
             case "EXECUTION_UNAVAILABLE" -> "购物助手暂时繁忙，请稍后重试。";
@@ -206,15 +264,11 @@ public class AiExecutionService {
     }
 
     /**
-     * 优先识别异常链中的超时，再使用对应执行阶段提供的错误码。
+     * 保留阶段执行器给出的超时错误码，其余异常按传输超时、模型错误及队列拒绝分类。
      */
     private String failureCode(Throwable error) {
-        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
-            if (cause instanceof TimeoutException || cause instanceof SocketTimeoutException
-                    || cause instanceof HttpTimeoutException || cause instanceof io.netty.handler.timeout.TimeoutException) {
-                return "EXECUTION_TIMEOUT";
-            }
-        }
+        if (error instanceof AiStageRunner.DeadlineExceeded deadline) return deadline.code();
+        if (AiStageRunner.hasTransportTimeout(error)) return AiConversationService.TIMEOUT_CODE;
         if (error instanceof AnswerException answerError) {
             return answerError.code();
         }

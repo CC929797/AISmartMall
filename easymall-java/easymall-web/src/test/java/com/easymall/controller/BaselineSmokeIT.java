@@ -190,6 +190,53 @@ class BaselineSmokeIT {
                         invocation.getArgument(1), invocation.getArgument(3)));
     }
 
+    /**
+     * 让本机模型替身保持流式连接，调用实际取消接口后等替身观测到连接关闭。
+     * 随后在同一会话发送新问题，验证已回收的占用可被再次使用，完整回答仍能落库。
+     */
+    @Test
+    void aiCancelClosesTheModelStreamAndAllowsAnotherMessage() {
+        JsonNode before = modelHealth().path("counters");
+        String token = loginBaselineUser();
+        try {
+            MultiValueMap<String, String> create = new LinkedMultiValueMap<>();
+            create.add("title", "步骤15取消烟测");
+            String conversationId = form("/agent/conversations", create, token).path("conversationId").asText();
+            assertThat(conversationId).isNotBlank();
+
+            MultiValueMap<String, String> send = new LinkedMultiValueMap<>();
+            send.add("conversationId", conversationId);
+            send.add("clientRequestId", java.util.UUID.randomUUID().toString());
+            send.add("message", "请介绍商城 [STEP15:WAIT_FOR_CANCEL]");
+            int id = form("/agent/sendMessage", send, token).path("messageId").asInt();
+            assertThat(id).isPositive();
+            await().atMost(Duration.ofSeconds(12)).untilAsserted(() ->
+                    assertThat(modelHealth().path("counters").path("heldStreams").asInt())
+                            .isEqualTo(before.path("heldStreams").asInt() + 1));
+
+            MultiValueMap<String, String> stop = new LinkedMultiValueMap<>();
+            stop.add("conversationId", conversationId);
+            stop.add("messageId", String.valueOf(id));
+            assertThat(form("/agent/cancelMessage", stop, token).path("status").asInt()).isZero();
+            await().atMost(Duration.ofSeconds(5)).untilAsserted(() ->
+                    assertThat(modelHealth().path("counters").path("cancelledHeldStreams").asInt())
+                            .isEqualTo(before.path("cancelledHeldStreams").asInt() + 1));
+            assertThat(get("/agent/messages/" + id, token).path("status").asInt()).isZero();
+
+            send.set("clientRequestId", java.util.UUID.randomUUID().toString());
+            send.set("message", "请介绍如何使用商城购物助手");
+            int next = form("/agent/sendMessage", send, token).path("messageId").asInt();
+            assertThat(next).isGreaterThan(id);
+            await().atMost(Duration.ofSeconds(15)).untilAsserted(() -> {
+                JsonNode result = get("/agent/messages/" + next, token);
+                assertThat(result.path("status").asInt()).isEqualTo(2);
+                assertThat(result.path("assistantMessage").asText()).contains("【阶段0合成测试回复】");
+            });
+        } finally {
+            redisComponent.cleanToken(token);
+        }
+    }
+
     @Test
     void browseLoginSearchOrderAndAiCompleteAgainstIsolatedServices() {
         JsonNode modelBefore = modelHealth();

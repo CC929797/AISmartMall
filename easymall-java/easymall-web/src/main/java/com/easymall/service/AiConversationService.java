@@ -29,6 +29,8 @@ import java.util.UUID;
  */
 @Service
 public class AiConversationService {
+    static final String TIMEOUT_TEXT = "回答超时，请重新发送。";
+    static final String TIMEOUT_CODE = "EXECUTION_TIMEOUT";
     private final AiConversationMapper conversations;
     private final AgentMessageService messages;
 
@@ -120,10 +122,27 @@ public class AiConversationService {
      */
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Acceptance accept(String owner, String conversationId, String requestId, String text, Duration timeout) {
+        return accept(owner, conversationId, requestId, text, timeout, () -> {});
+    }
+
+    /**
+     * 受理事务先检查归属、幂等和会话占用，再为符合条件的新请求申请本实例容量。
+     * 容量申请成功后才写入消息和活动位置。执行服务在事务失败时归还预留的容量。
+     *
+     * @param owner 从登录态取得的用户 ID
+     * @param conversationId 客户端选择的会话 ID
+     * @param requestId 同一次发送在重试时沿用的请求 ID
+     * @param text 本次提问
+     * @param timeout 用于生成并持久化总截止时间
+     * @param reserveCapacity 本地准入检查，超过限额时抛出繁忙异常
+     * @return 已保存的消息以及是否需要启动执行
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public Acceptance accept(String owner, String conversationId, String requestId, String text, Duration timeout,
+                             Runnable reserveCapacity) {
         AiCommentInputs.requireMessage(owner, text);
         String id;
         String key;
-        // 根据会话 ID 或请求 ID 获取 ID，任一 ID 缺省则生成新的 ID
         if (conversationId == null && requestId == null) {
             // 两个参数都缺省才走旧版兼容分支。历史会话按用户唯一创建，旧请求的 ID 由后端生成。
             conversations.ensureLegacy(owner, UUID.randomUUID().toString());
@@ -158,6 +177,8 @@ public class AiConversationService {
         if (busy) {
             throw new BusinessException("当前会话正在回答，请稍后再试。");
         }
+        // 查重已完成，此处只给新任务预留名额。失败时事务会退出，避免留下新的回答中记录。
+        reserveCapacity.run();
         // 先保存消息以获得自增 ID，再将这个 ID 写入活动位置。两次写入随事务一起提交或回滚。
         AgentMessage message = messages.saveMessage(owner, text, id, key, Date.from(Instant.now().plus(timeout)));
         // 有新对话的加入所以占用会话，绑定此对话的消息 ID
@@ -179,6 +200,42 @@ public class AiConversationService {
             return ownedMessage(owner, messageId);
         }
         return message;
+    }
+
+    /**
+     * 阶段启动前只读核对消息是否仍处于回答中，且活动位置仍指向该消息。
+     * 检查结束后再访问模型或业务服务，外部调用期间无需持有会话行锁。
+     */
+    public boolean isExecutionActive(AgentMessage message) {
+        return messages.isExecutionActive(message);
+    }
+
+    /**
+     * 读取一批超期候选。候选查询期间未加会话行锁，消息可能同时被正常完成或取消。
+     */
+    List<AgentMessage> findExpiredExecutions(int limit) {
+        return messages.findExpiredExecutions(limit);
+    }
+
+    /**
+     * 对一条超期候选尝试写入超时终态。
+     * 先锁定会话并确认活动消息及截止时间，再按预期回答中状态更新。
+     * 写入成功时在同一事务中释放对应会话位置，调用方据此决定是否发通知。
+     *
+     * @param candidate 恢复扫描读取的已超期消息
+     * @return 本次调用是否写入了超时终态
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public boolean recoverExpired(AgentMessage candidate) {
+        AiConversation conversation = lockOwned(candidate.getUserId(), candidate.getConversationId());
+        if (!Objects.equals(conversation.getActiveMessageId(), candidate.getMessageId())
+                || candidate.getExecutionDeadlineAt() == null || candidate.getExecutionDeadlineAt().after(new Date())) {
+            return false;
+        }
+        boolean finished = messages.finishMessage(candidate.getUserId(), candidate.getMessageId(),
+                AgentMessageStatusEnum.TIMED_OUT, null, TIMEOUT_TEXT, null, TIMEOUT_CODE);
+        if (finished) conversations.release(candidate.getConversationId(), candidate.getMessageId());
+        return finished;
     }
 
     /**
@@ -253,7 +310,7 @@ public class AiConversationService {
             }
             // 仅对仍属于该用户、该会话且处于回答中的消息写入超时。
             messages.finishMessage(owner, messageId, AgentMessageStatusEnum.TIMED_OUT, null,
-                    "回答超时，请重新发送。", null, "EXECUTION_TIMEOUT");
+                    TIMEOUT_TEXT, null, TIMEOUT_CODE);
         }
         // 消息已终结、已缺失或归属异常时，也可以清理该会话残留的活动位置。
         conversations.release(id, messageId);

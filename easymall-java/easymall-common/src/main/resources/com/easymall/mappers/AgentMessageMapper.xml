@@ -337,6 +337,30 @@
 		  AND status = #{activeStatus}
 	</update>
 
+	<!-- 每个耗时阶段只检查一次持久化状态，避免取消后的消息继续启动后续阶段。 -->
+	<select id="isExecutionActive" resultType="boolean">
+		SELECT EXISTS (
+			SELECT 1 FROM agent_message a
+			JOIN ai_conversation c
+			  ON c.conversation_id = a.conversation_id AND c.active_message_id = a.message_id
+			WHERE a.message_id = #{bean.messageId}
+			  AND a.user_id = #{bean.userId} AND c.owner_id = #{bean.userId}
+			  AND a.conversation_id = #{bean.conversationId} AND a.status = #{activeStatus}
+		)
+	</select>
+
+	<!-- 仅扫描到期的活动消息，查询阶段不持有会话行锁。 -->
+	<select id="selectExpiredExecutions" resultMap="base_result_map">
+		SELECT <include refid="base_column_list"/> FROM agent_message a
+		JOIN ai_conversation c
+		  ON c.conversation_id = a.conversation_id AND c.active_message_id = a.message_id
+		  AND c.owner_id = a.user_id COLLATE utf8mb4_bin
+		WHERE a.status = #{activeStatus}
+		  AND a.execution_deadline_at &lt;= #{now}
+		ORDER BY a.execution_deadline_at, a.message_id
+		LIMIT #{limit}
+	</select>
+
 	<update id="updateByParam" parameterType="com.easymall.entity.query.AgentMessageQuery">
 		 UPDATE agent_message a
  		 <set> 

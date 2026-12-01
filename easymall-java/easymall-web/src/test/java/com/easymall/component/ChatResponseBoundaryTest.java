@@ -1,6 +1,7 @@
 package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.enums.ProductStatusEnum;
@@ -10,9 +11,13 @@ import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.service.AgentMessageService;
+import com.easymall.service.AiConversationService;
+import com.easymall.service.AiStageRunner;
+import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.OrderInfoService;
 import com.easymall.service.ProductInfoService;
 import com.easymall.task.RagDataTask;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -26,7 +31,9 @@ import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
 
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
 import java.util.Map;
 
@@ -48,9 +55,16 @@ class ChatResponseBoundaryTest {
     private final ProductInfoService products = mock(ProductInfoService.class);
     private final OrderInfoService orders = mock(OrderInfoService.class);
     private final AgentMessage message = new AgentMessage();
+    private final Execution execution = mock(Execution.class);
+    private final AiConversationService conversations = mock(AiConversationService.class);
+    private final AiExecutionProperties limits = new AiExecutionProperties();
+    private final AiStageRunner stages = new AiStageRunner(conversations, limits);
 
     @BeforeEach
     void setUp() {
+        when(conversations.isExecutionActive(message)).thenReturn(true);
+        ReflectionTestUtils.setField(component, "stages", stages);
+        ReflectionTestUtils.setField(component, "limits", limits);
         ReflectionTestUtils.setField(component, "chatClient", client);
         ReflectionTestUtils.setField(component, "redisComponent", mock(RedisComponent.class));
         ReflectionTestUtils.setField(component, "historyContext", new AiHistoryContext(messages, products, orders, 2048));
@@ -66,6 +80,12 @@ class ChatResponseBoundaryTest {
         message.setMessageId(123);
         message.setConversationId("3a01f379-f981-4abb-a17f-4fcd91593ffc");
         message.setUserMessage("synthetic");
+        message.setExecutionDeadlineAt(Date.from(Instant.now().plusSeconds(30)));
+    }
+
+    @AfterEach
+    void stopWorkers() {
+        stages.close();
     }
 
     @ParameterizedTest
@@ -73,7 +93,7 @@ class ChatResponseBoundaryTest {
     @ValueSource(strings = {"null", "not json", "{\"intent\":\"GLOBAL\"}", "{\"intent\":null}", "{\"intent\":\"CHAT\"} []"})
     void malformedIntentStopsBeforeRetrieval(String body) {
         when(call.content()).thenReturn(body);
-        assertThatThrownBy(() -> component.answer(message, ignored -> {}).block())
+        assertThatThrownBy(() -> component.answer(message, execution, ignored -> {}).block())
                 .isInstanceOf(ChatComponent.AnswerException.class).hasMessage("INVALID_INTENT_RESPONSE");
         verifyNoInteractions(vectors, products, orders);
     }
@@ -82,7 +102,7 @@ class ChatResponseBoundaryTest {
     void emptyProductRetrievalIsASuccessfulEmptyCardWithoutASecondModelCall() {
         when(call.content()).thenReturn("{\"intent\":\"product_search\"}");
         when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT))).thenReturn(List.of());
-        ChatComponent.Answer answer = component.answer(message, ignored -> {}).block();
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
         assertThat(answer.bizType()).isEqualTo("product_search");
         assertThat(answer.text()).isEqualTo("[]");
         verify(call).content();
@@ -99,7 +119,7 @@ class ChatResponseBoundaryTest {
         ProductInfo product = new ProductInfo();
         product.setProductId("P1");
         when(products.findListByParam(any())).thenReturn(List.of(product));
-        ChatComponent.Answer answer = component.answer(message, ignored -> {}).block();
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
         assertThat(answer.bizData()).isEqualTo("[\"P1\"]");
         ArgumentCaptor<ProductInfoQuery> query = ArgumentCaptor.forClass(ProductInfoQuery.class);
         verify(products).findListByParam(query.capture());
@@ -111,7 +131,7 @@ class ChatResponseBoundaryTest {
         when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}", "[null]");
         when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT)))
                 .thenReturn(List.of(new Document("synthetic", Map.of("productId", "P1"))));
-        assertThatThrownBy(() -> component.answer(message, ignored -> {}).block())
+        assertThatThrownBy(() -> component.answer(message, execution, ignored -> {}).block())
                 .isInstanceOf(ChatComponent.AnswerException.class).hasMessage("INVALID_PRODUCT_RESPONSE");
         verifyNoInteractions(products);
     }
@@ -121,7 +141,7 @@ class ChatResponseBoundaryTest {
         when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
         when(vectors.similaritySearch(any(org.springframework.ai.vectorstore.SearchRequest.class)))
                 .thenThrow(new IllegalStateException("synthetic vector error"));
-        assertThatThrownBy(() -> component.answer(message, ignored -> {}).block())
+        assertThatThrownBy(() -> component.answer(message, execution, ignored -> {}).block())
                 .isInstanceOf(ChatComponent.AnswerException.class).hasMessage("RETRIEVAL_FAILED");
         verifyNoInteractions(products);
     }
@@ -132,7 +152,7 @@ class ChatResponseBoundaryTest {
         when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.FAQ))).thenReturn(List.of());
         when(stream.content()).thenReturn(Flux.just("part ", "two"));
         List<String> chunks = new ArrayList<>();
-        ChatComponent.Answer answer = component.answer(message, chunks::add).block();
+        ChatComponent.Answer answer = component.answer(message, execution, chunks::add).block();
         assertThat(chunks).containsExactly("part ", "two");
         assertThat(answer.text()).isEqualTo("part two");
         // 意图识别和普通回答共享本会话在当前消息之前的已完成历史。
@@ -147,13 +167,40 @@ class ChatResponseBoundaryTest {
         });
     }
 
+    /** 在召回结束后的下一次状态查询返回已取消，验证商品二次筛选不会调用模型。 */
+    @Test
+    void cancellationBetweenRetrievalAndRerankingPreventsAnotherModelCall() {
+        when(conversations.isExecutionActive(message)).thenReturn(true, true, true, false);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        List<Document> documents = List.of(new Document("synthetic", Map.of("productId", "P1")));
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT))).thenReturn(documents);
+        assertThat(component.answer(message, execution, ignored -> {}).block()).isNull();
+        verify(call).content();
+        verifyNoInteractions(products);
+    }
+
+    /** 模拟正文达到上限后上游仍持续生成，核对本地截断、取消信号和表情字符边界。 */
+    @Test
+    void streamedTextIsCappedAndUpstreamIsCancelledWithoutSplittingUnicode() {
+        limits.setMaxOutputChars(3);
+        when(call.content()).thenReturn("{\"intent\":\"CHAT\"}");
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.FAQ))).thenReturn(List.of());
+        var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
+        when(stream.content()).thenReturn(Flux.just("甲乙", "😀后面").concatWith(Flux.never())
+                .doOnCancel(() -> cancelled.set(true)));
+        List<String> chunks = new ArrayList<>();
+        assertThat(component.answer(message, execution, chunks::add).block().text()).isEqualTo("甲乙");
+        assertThat(chunks).containsExactly("甲乙");
+        assertThat(cancelled).isTrue();
+    }
+
     @Test
     void orderLookupStillUsesAuthenticatedOwnerAndInvalidTargetProducesGuidance() {
         when(call.content()).thenReturn("{\"intent\":\"QUERY_ORDER\"}",
                 "{\"intent\":\"QUERY_ORDER\",\"payOrderId\":\"PAY123\"}");
         when(orders.findListByParam(any())).thenReturn(List.of());
-        assertThat(component.answer(message, ignored -> {}).block().bizType()).isEqualTo("query_order");
-        assertThat(component.answer(message, ignored -> {}).block().errorCode()).isEqualTo("INVALID_ARGUMENT");
+        assertThat(component.answer(message, execution, ignored -> {}).block().bizType()).isEqualTo("query_order");
+        assertThat(component.answer(message, execution, ignored -> {}).block().errorCode()).isEqualTo("INVALID_ARGUMENT");
         verify(orders).findListByParam(argThat(query -> query.getUserId().equals(message.getUserId())));
     }
 

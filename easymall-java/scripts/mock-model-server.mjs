@@ -16,6 +16,8 @@ const counters = {
   chatRequests: 0,
   intentResponses: 0,
   streamResponses: 0,
+  heldStreams: 0,
+  cancelledHeldStreams: 0,
   embeddingRequests: 0,
   embeddingItems: 0,
   errors: 0,
@@ -180,6 +182,20 @@ async function chat(response, body) {
     })}\n\n`);
   };
   writeChunk({ role: 'assistant', content: '' });
+  if (typeof prompt === 'string' && prompt.includes('[STEP15:WAIT_FOR_CANCEL]')) {
+    // 保持合成流打开，供步骤 15 验证客户端取消确实关闭了本地 HTTP 流。
+    counters.heldStreams += 1;
+    writeChunk({ content: '正在生成的合成回复' });
+    await new Promise((resolve) => {
+      const watchdog = setTimeout(() => response.end('data: [DONE]\n\n'), 10000);
+      response.once('close', () => {
+        clearTimeout(watchdog);
+        if (!response.writableEnded) counters.cancelledHeldStreams += 1;
+        resolve();
+      });
+    });
+    return;
+  }
   if (scenario?.[1] === 'INJECT') {
     // 模拟模型在未收到工具清单时仍尝试输出函数调用。
     writeChunk({
