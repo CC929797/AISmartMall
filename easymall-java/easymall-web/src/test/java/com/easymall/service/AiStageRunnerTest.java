@@ -10,6 +10,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -20,6 +21,81 @@ import static org.mockito.Mockito.*;
 
 /** 使用可暂停的合成阶段验证线程池队列、取消传播以及并发名额归还。 */
 class AiStageRunnerTest {
+    /** 唯一工作线程交接同一请求的下一阶段时，队列已经有一条消息在等待。 */
+    @Test
+    void acceptedMessageContinuesWhileTheStageQueueIsFull() throws Exception {
+        AiConversationService conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        AiExecutionProperties limits = new AiExecutionProperties();
+        limits.setWorkers(1);
+        limits.setQueueCapacity(1);
+        AiTaskRegistry registry = new AiTaskRegistry(limits);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var first = registry.prepare("first");
+            var message = message(1);
+            var result = stages.blocking(message, first, AiStageRunner.Phase.INTENT, () -> {
+                started.countDown();
+                return waitFor(release);
+            }).flatMap(ready -> stages.blocking(message, first, AiStageRunner.Phase.RETRIEVAL,
+                    () -> ready ? Thread.currentThread().getName() : "意图阶段未完成")).toFuture();
+            assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+
+            var queued = stages.blocking(message(2), registry.prepare("queued"), AiStageRunner.Phase.QUERY,
+                    () -> "排队消息完成").toFuture();
+            var overflow = stages.blocking(message(3), registry.prepare("overflow"), AiStageRunner.Phase.QUERY,
+                    () -> "满载时不应该执行").toFuture();
+            assertThatThrownBy(() -> overflow.get(3, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(RejectedExecutionException.class);
+
+            release.countDown();
+            assertThat(result.get(3, TimeUnit.SECONDS)).startsWith("ai-execution-");
+            assertThat(queued.get(3, TimeUnit.SECONDS)).isEqualTo("排队消息完成");
+        }
+    }
+
+    /** 满载时交接的阶段仍能按自身时限中断，并让排队中的消息继续执行。 */
+    @Test
+    void continuationStillTimesOutWhileTheStageQueueIsFull() throws Exception {
+        AiConversationService conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        AiExecutionProperties limits = new AiExecutionProperties();
+        limits.setWorkers(1);
+        limits.setQueueCapacity(1);
+        limits.setRetrievalTimeoutSeconds(1);
+        AiTaskRegistry registry = new AiTaskRegistry(limits);
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var interrupted = new CountDownLatch(1);
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = registry.prepare("first");
+            var message = message(1);
+            var result = stages.blocking(message, execution, AiStageRunner.Phase.INTENT, () -> {
+                started.countDown();
+                return waitFor(release);
+            }).flatMap(ready -> stages.blocking(message, execution, AiStageRunner.Phase.RETRIEVAL, () -> {
+                try {
+                    new CountDownLatch(1).await();
+                } catch (InterruptedException failure) {
+                    Thread.currentThread().interrupt();
+                    interrupted.countDown();
+                }
+                return ready;
+            })).toFuture();
+            assertThat(started.await(3, TimeUnit.SECONDS)).isTrue();
+            var queued = stages.blocking(message(2), registry.prepare("queued"), AiStageRunner.Phase.QUERY,
+                    () -> Thread.currentThread().isInterrupted()).toFuture();
+
+            release.countDown();
+            assertThatThrownBy(() -> result.get(4, TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(AiStageRunner.DeadlineExceeded.class)
+                    .hasRootCauseMessage("RETRIEVAL_TIMEOUT");
+            assertThat(interrupted.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(queued.get(3, TimeUnit.SECONDS)).isFalse();
+        }
+    }
+
     /** 占满工作线程后取消唯一的排队项，验证空出的队列位置可以立即接收下一阶段。 */
     @Test
     void cancellingAQueuedTaskRemovesItAndMakesSpaceForTheNextTask() throws Exception {

@@ -12,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -27,11 +28,13 @@ public class AiStageRunner implements AutoCloseable {
     private final AiConversationService conversations;
     private final AiExecutionProperties limits;
     private final ThreadPoolExecutor executor;
+    // 只在 AI 工作线程一次执行期间存在，供同一条消息在满队列时交接下一阶段。
+    private final ThreadLocal<WorkerTurn> workerTurn = new ThreadLocal<>();
 
     public AiStageRunner(AiConversationService conversations, AiExecutionProperties limits) {
         this.conversations = conversations;
         this.limits = limits;
-        // 队列满时直接拒绝，避免把阻塞的模型调用退回 HTTP 请求线程执行。
+        // 保留有界队列和拒绝策略，阻塞操作只在 AI 工作线程运行。
         executor = new ThreadPoolExecutor(limits.getWorkers(), limits.getWorkers(), 0, TimeUnit.MILLISECONDS,
                 new ArrayBlockingQueue<>(limits.getQueueCapacity()),
                 Thread.ofPlatform().name("ai-execution-", 1).factory(), new ThreadPoolExecutor.AbortPolicy());
@@ -72,7 +75,7 @@ public class AiStageRunner implements AutoCloseable {
             // 判断是使用总时限还是阶段时限
             boolean totalFirst = remaining.compareTo(phaseLimit) <= 0;
             // 提交任务
-            return submit(() -> {
+            return submit(execution, () -> {
                 // 实际轮到执行时再查数据库，覆盖排队期间发生的取消、超时或活动消息切换。
                 if (execution.stopped() || !conversations.isExecutionActive(message)) {
                     return Mono.<T>empty();
@@ -106,7 +109,7 @@ public class AiStageRunner implements AutoCloseable {
      * 将线程池任务包装成可取消的 Mono。
      * 阶段还在排队时移除队列项，阶段已启动时通过 FutureTask 发送线程中断。
      */
-    private <T> Mono<T> submit(Supplier<T> action) {
+    private <T> Mono<T> submit(Execution execution, Supplier<T> action) {
         return Mono.create(sink -> {
             FutureTask<Void> task = new FutureTask<>(() -> {
                 try {
@@ -117,15 +120,50 @@ public class AiStageRunner implements AutoCloseable {
                 }
                 return null;
             });
+            Runnable queuedTask = () -> runOnWorker(execution, task);
             sink.onCancel(() -> {
                 task.cancel(true);
-                executor.remove(task);
+                executor.remove(queuedTask);
             });
             // 先挂取消，再排队。取消恰好发生在入队前时，移走已取消的占位任务。
             if (task.isCancelled()) return;
-            executor.execute(task);
-            if (task.isCancelled()) executor.remove(task);
+            try {
+                executor.execute(queuedTask);
+            } catch (RejectedExecutionException rejected) {
+                WorkerTurn turn = workerTurn.get();
+                if (executor.isShutdown() || turn == null || turn.execution != execution || turn.next != null) {
+                    throw rejected;
+                }
+                // 上一阶段发出结果时，工作线程仍在回调里。先登记下一阶段，等本阶段退出后复用当前线程。
+                // 每个线程最多暂存同一条消息的一个后续阶段，独立的取消和超时仍作用于它的 FutureTask。
+                turn.next = task;
+            }
+            if (task.isCancelled()) executor.remove(queuedTask);
         });
+    }
+
+    /** 当前阶段收尾后才运行交接的任务，下一阶段可以先完成订阅和超时设置。 */
+    private void runOnWorker(Execution execution, FutureTask<Void> task) {
+        WorkerTurn turn = new WorkerTurn(execution);
+        workerTurn.set(turn);
+        try {
+            while (task != null) {
+                task.run();
+                task = turn.next;
+                turn.next = null;
+            }
+        } finally {
+            workerTurn.remove();
+        }
+    }
+
+    private static final class WorkerTurn {
+        private final Execution execution;
+        private FutureTask<Void> next;
+
+        private WorkerTurn(Execution execution) {
+            this.execution = execution;
+        }
     }
 
     /** 沿异常原因链识别 HTTP、Socket 或执行超时，供阶段超时错误分类使用。 */
