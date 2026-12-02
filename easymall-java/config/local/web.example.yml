@@ -8,6 +8,9 @@ server:
     context-path: /api
 ws:
   port: 6051
+  # 开发默认允许购物端的两个本机地址。部署时设置浏览器发起连接的页面 Origin。
+  allowed-origins: ${WS_ALLOWED_ORIGINS:http://localhost:6001,http://127.0.0.1:6001}
+  ticket-ttl-seconds: 30
 spring:
   servlet:
     multipart:

@@ -4,6 +4,7 @@ import com.easymall.entity.dto.MessageSendDTO;
 import com.easymall.security.CurrentUser;
 import com.easymall.security.UserAuthenticationService;
 import com.easymall.websocket.ChannelContextUtils;
+import com.easymall.websocket.WebSocketTicketService;
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.http.*;
 import io.netty.handler.codec.http.websocketx.TextWebSocketFrame;
@@ -19,13 +20,19 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
 class WebSocketAuthenticationTest {
+    private static final String ORIGIN = "http://localhost:6001";
     private UserAuthenticationService authentication;
+    private WebSocketTicketService tickets;
     private ChannelContextUtils contexts;
     private EmbeddedChannel channel;
 
     @BeforeEach
     void setUp() {
         authentication = mock(UserAuthenticationService.class);
+        tickets = mock(WebSocketTicketService.class);
+        when(tickets.allowsOrigin(ORIGIN)).thenReturn(true);
+        when(tickets.consume("synthetic-ticket"))
+                .thenReturn(new WebSocketTicketService.Binding("WS-OWNER", "synthetic-token"));
         contexts = new ChannelContextUtils();
         ReflectionTestUtils.setField(contexts, "userAuthenticationService", authentication);
     }
@@ -39,15 +46,16 @@ class WebSocketAuthenticationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/ws", "/ws?token=", "/ws?token=one&token=two", "/ws-other?token=one",
-            "/ws?token=unknown", "/ws/?token=unknown", "/ws/?token=", "/ws/?token=one&token=two",
-            "/ws/other?token=one", "/ws//?token=one"})
+    @ValueSource(strings = {"/ws", "/ws?token=synthetic-token", "/ws?ticket=one&ticket=two", "/ws-other?ticket=synthetic-ticket",
+            "/ws?ticket=unknown", "/ws/?ticket=unknown", "/ws/?ticket=", "/ws/?ticket=one&ticket=two",
+            "/ws/other?ticket=synthetic-ticket", "/ws//?ticket=synthetic-ticket"})
     void malformedOrInvalidHandshakeIsForbidden(String uri) {
         HandlerTokenValidation validation = new HandlerTokenValidation();
         ReflectionTestUtils.setField(validation, "channelContextUtils", contexts);
+        ReflectionTestUtils.setField(validation, "webSocketTickets", tickets);
         channel = new EmbeddedChannel(validation);
 
-        channel.writeInbound(new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, uri));
+        channel.writeInbound(handshake(uri));
 
         FullHttpResponse response = channel.readOutbound();
         assertNotNull(response);
@@ -61,14 +69,15 @@ class WebSocketAuthenticationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/ws?token=synthetic-token", "/ws/?token=synthetic-token"})
+    @ValueSource(strings = {"/ws?ticket=synthetic-ticket", "/ws/?ticket=synthetic-ticket"})
     void verifiedHandshakeContinuesToWebSocketProtocolHandler(String uri) {
         CurrentUser user = new CurrentUser("WS-OWNER", "synthetic", null, CurrentUser.Role.USER);
         when(authentication.resolve("synthetic-token")).thenReturn(user);
         HandlerTokenValidation validation = new HandlerTokenValidation();
         ReflectionTestUtils.setField(validation, "channelContextUtils", contexts);
+        ReflectionTestUtils.setField(validation, "webSocketTickets", tickets);
         channel = new EmbeddedChannel(validation);
-        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, uri);
+        FullHttpRequest request = handshake(uri);
 
         assertTrue(channel.writeInbound(request));
 
@@ -78,6 +87,13 @@ class WebSocketAuthenticationTest {
         assertTrue(channel.isActive());
         assertNull(channel.readOutbound());
         verify(authentication).resolve("synthetic-token");
+    }
+
+    private static FullHttpRequest handshake(String uri) {
+        FullHttpRequest request = new DefaultFullHttpRequest(HttpVersion.HTTP_1_1, HttpMethod.GET, uri);
+        request.headers().set(HttpHeaderNames.ORIGIN, ORIGIN).set(HttpHeaderNames.UPGRADE, "websocket")
+                .set(HttpHeaderNames.CONNECTION, "Upgrade");
+        return request;
     }
 
     @Test

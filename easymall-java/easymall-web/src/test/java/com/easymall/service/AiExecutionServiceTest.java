@@ -94,7 +94,8 @@ class AiExecutionServiceTest {
         when(conversations.finish(accepted, AgentMessageStatusEnum.COMPLETE,
                 "chat", "whole reply", null, null)).thenAnswer(call -> { persisted.set(true); return true; });
         doAnswer(call -> {
-            assertThat(persisted).isTrue();
+            MessageSendDTO<?> event = call.getArgument(0);
+            if (event.getEventType() == MessageSendDTO.EventType.COMPLETED) assertThat(persisted).isTrue();
             return null;
         }).when(transport).sendMessage(any());
 
@@ -154,6 +155,7 @@ class AiExecutionServiceTest {
         answer.tryEmitValue(new Answer("chat", "late", null, null));
         verify(conversations, never()).finish(any(), any(), any(), any(), any(), any());
         verify(redis).cancelMessage(OWNER.userId(), MESSAGE_ID);
+        verify(transport).sendMessage(argThat(event -> event.getEventType() == MessageSendDTO.EventType.ACCEPTED));
         verify(transport).sendMessage(argThat(event -> event.getStatus() == 0));
         verifyNoMoreInteractions(transport);
     }
@@ -173,7 +175,7 @@ class AiExecutionServiceTest {
         when(chat.answer(same(accepted), any(), any())).thenReturn(Mono.just(new Answer("chat", "saved", null, null)));
         doThrow(new IllegalStateException("synthetic unavailable transport")).when(transport).sendMessage(any(MessageSendDTO.class));
         service.sendMessage(OWNER, "question", null, null);
-        verify(transport, timeout(3000)).sendMessage(any());
+        verify(transport, timeout(3000)).sendMessage(argThat(event -> event.getStatus() == 2));
         verify(conversations).finish(accepted, AgentMessageStatusEnum.COMPLETE,
                 "chat", "saved", null, null);
         verify(conversations, never()).finish(any(), eq(AgentMessageStatusEnum.FAILED),

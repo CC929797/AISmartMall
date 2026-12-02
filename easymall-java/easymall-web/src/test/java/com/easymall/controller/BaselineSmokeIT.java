@@ -238,6 +238,58 @@ class BaselineSmokeIT {
     }
 
     @Test
+    void aiTicketAndRequestRecoveryWorkAcrossSocketDisconnect() throws Exception {
+        String token = loginBaselineUser();
+        try {
+            assertFormCode("/agent/ws-ticket", new LinkedMultiValueMap<>(), null, 901);
+            String ticket = issueSocketTicket(token);
+            assertTicketRejected(ticket, "http://unlisted.invalid");
+            String conversationId;
+            int mid;
+            String recoveryPath;
+            try (SocketProbe original = openSocketWithTicket(ticket)) {
+                assertTicketRejected(ticket, "http://localhost:6001");
+                var create = new LinkedMultiValueMap<String, String>();
+                create.add("title", "步骤16断线恢复联调");
+                conversationId = form("/agent/conversations", create, token).path("conversationId").asText();
+                String clientRequestId = java.util.UUID.randomUUID().toString();
+                recoveryPath = "/agent/conversations/" + conversationId + "/requests/" + clientRequestId;
+                JsonNode absent = get(recoveryPath, token);
+                assertThat(absent.isNull() || absent.isMissingNode()).isTrue();
+                var send = new LinkedMultiValueMap<String, String>();
+                send.add("conversationId", conversationId);
+                send.add("clientRequestId", clientRequestId);
+                send.add("message", "请介绍商城 [STEP15:WAIT_FOR_CANCEL]");
+                mid = form("/agent/sendMessage", send, token).path("messageId").asInt();
+                ObjectMapper json = new ObjectMapper();
+                JsonNode accepted = json.readTree(original.listener.frames.poll(5, TimeUnit.SECONDS));
+                JsonNode stage = json.readTree(original.listener.frames.poll(5, TimeUnit.SECONDS));
+                assertThat(accepted.path("eventType").asText()).isEqualTo("ACCEPTED");
+                assertThat(stage.path("eventType").asText()).isEqualTo("STAGE_CHANGED");
+                assertThat(accepted.path("clientRequestId").asText()).isEqualTo(clientRequestId);
+                assertThat(accepted.path("messageId").asInt()).isEqualTo(mid);
+                assertThat(accepted.path("protocolVersion").asInt()).isEqualTo(1);
+                assertThat(accepted.path("sequence").asLong()).isEqualTo(1);
+                assertThat(stage.path("sequence").asLong()).isEqualTo(2);
+                assertThat(get(recoveryPath, token).path("messageId").asInt()).isEqualTo(mid);
+                assertThat(form("/agent/sendMessage", send, token).path("messageId").asInt()).isEqualTo(mid);
+            }
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() ->
+                    assertThat(get(recoveryPath, token).path("status").asInt()).isEqualTo(2));
+            try (SocketProbe reconnected = openSocket(token)) {
+                assertThat(get(recoveryPath, token).path("assistantMessage").asText()).contains("合成回复");
+            }
+            String expired = issueSocketTicket(token);
+            String key = "easymall:ws:ticket:" + expired;
+            assertThat(redisTemplate.expire(key, Duration.ofMillis(100))).isTrue();
+            await().atMost(Duration.ofSeconds(3)).until(() -> !Boolean.TRUE.equals(redisTemplate.hasKey(key)));
+            assertTicketRejected(expired, "http://localhost:6001");
+        } finally {
+            redisComponent.cleanToken(token);
+        }
+    }
+
+    @Test
     void browseLoginSearchOrderAndAiCompleteAgainstIsolatedServices() {
         JsonNode modelBefore = modelHealth();
         assertThat(jdbc.queryForObject("select database()", String.class)).isEqualTo("easymall_test");
@@ -964,11 +1016,22 @@ class BaselineSmokeIT {
     }
 
     private SocketProbe openSocket(String token) {
+        return openSocketWithTicket(issueSocketTicket(token));
+    }
+
+    private String issueSocketTicket(String token) {
+        String ticket = form("/agent/ws-ticket", new LinkedMultiValueMap<>(), token).path("ticket").asText();
+        assertThat(ticket.length()).isEqualTo(43);
+        return ticket;
+    }
+
+    private SocketProbe openSocketWithTicket(String ticket) {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
         ProbeListener listener = new ProbeListener();
         try {
             WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
-                    .buildAsync(socketUri(token), listener).get(5, TimeUnit.SECONDS);
+                    .header("Origin", "http://localhost:6001")
+                    .buildAsync(socketUri(ticket), listener).get(5, TimeUnit.SECONDS);
             assertThat(!listener.closed.isDone()).as("the verified synthetic socket starts open").isTrue();
             return new SocketProbe(client, socket, listener);
         } catch (Exception e) {
@@ -979,10 +1042,14 @@ class BaselineSmokeIT {
     }
 
     private void assertSocketRejected(String token) {
+        assertFormCode("/agent/ws-ticket", new LinkedMultiValueMap<>(), token, 901);
+    }
+
+    private void assertTicketRejected(String ticket, String origin) {
         try (HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build()) {
             try {
                 WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
-                        .buildAsync(socketUri(token), new ProbeListener()).get(5, TimeUnit.SECONDS);
+                        .header("Origin", origin).buildAsync(socketUri(ticket), new ProbeListener()).get(5, TimeUnit.SECONDS);
                 socket.abort();
                 throw new AssertionError("An invalid synthetic session must not upgrade to WebSocket");
             } catch (ExecutionException e) {
@@ -995,15 +1062,16 @@ class BaselineSmokeIT {
         }
     }
 
-    private URI socketUri(String token) {
+    private URI socketUri(String ticket) {
         assertThat(appConfig.getWsPort()).as("only the isolated baseline WebSocket endpoint is allowed").isEqualTo(6051);
         // 与现有前端环境配置保持一致，覆盖实际使用的带尾斜杠地址。
-        return URI.create("ws://127.0.0.1:6051/ws/?token=" + token);
+        return URI.create("ws://127.0.0.1:6051/ws/?ticket=" + ticket);
     }
 
     private static final class ProbeListener implements WebSocket.Listener {
         private final CompletableFuture<Boolean> closed = new CompletableFuture<>();
         private final CompletableFuture<String> text = new CompletableFuture<>();
+        private final java.util.concurrent.BlockingQueue<String> frames = new java.util.concurrent.LinkedBlockingQueue<>();
         private final StringBuilder fragments = new StringBuilder();
 
         @Override
@@ -1016,6 +1084,7 @@ class BaselineSmokeIT {
             fragments.append(data);
             if (last) {
                 text.complete(fragments.toString());
+                frames.offer(fragments.toString());
                 fragments.setLength(0);
             }
             webSocket.request(1);

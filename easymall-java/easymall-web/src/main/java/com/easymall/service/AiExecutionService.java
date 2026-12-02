@@ -1,11 +1,15 @@
 package com.easymall.service;
 
+import com.alibaba.fastjson2.JSON;
+import com.alibaba.fastjson2.JSONException;
+
 import com.easymall.commonent.RedisComponent;
 import com.easymall.component.ChatComponent;
 import com.easymall.component.ChatComponent.Answer;
 import com.easymall.component.ChatComponent.AnswerException;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.dto.MessageSendDTO;
+import com.easymall.entity.dto.MessageSendDTO.EventType;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.enums.MessageOutPutTypeEnum;
 import com.easymall.entity.enums.ResponseCodeEnum;
@@ -23,6 +27,8 @@ import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.time.Duration;
+import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.RejectedExecutionException;
 
 /**
@@ -91,12 +97,19 @@ public class AiExecutionService {
         try {
             // 事务已提交并取得消息 ID，先登记再订阅。前端取消时可按消息 ID 找到这次执行。
             execution.register(message.getMessageId());
+            // 发送受理消息
+            send(message, EventType.ACCEPTED, AgentMessageStatusEnum.NORMAL.getStatus(), null, null, null,
+                    Map.of("question", Objects.toString(message.getUserMessage(), "")));
+            // 监听阶段变化并发送
+            execution.onStageChanged(phase -> send(message, EventType.STAGE_CHANGED,
+                    AgentMessageStatusEnum.NORMAL.getStatus(), null, null, null, Map.of("phase", phase)));
+            // 监听执行完成并发送
             Duration remaining = AiStageRunner.remaining(message);
             execution.bind(Mono.defer(() -> chat.answer(message, execution, chunk -> {
                         // 流式分片先查本地取消标记，终态仍以数据库为准。
                         if (!execution.stopped()) {
-                            send(message, MessageOutPutTypeEnum.OUTPUTTING,
-                                    AgentMessageStatusEnum.NORMAL.getStatus(), null, chunk, null);
+                            send(message, EventType.TEXT_DELTA, AgentMessageStatusEnum.NORMAL.getStatus(),
+                                    null, chunk, null, Map.of("text", chunk));
                         }
                     }))
                     // 沿用受理时写入的绝对截止时间，把受理后的等待也计入总用时。
@@ -141,8 +154,9 @@ public class AiExecutionService {
                 logFailure(stored, "CANCEL_SIGNAL_FAILED", exception);
             }
             // 发送取消结果
-            send(stored, MessageOutPutTypeEnum.DONE, stored.getStatus(), stored.getBizType(),
-                    stored.getAssistantMessage(), stored.getErrorCode());
+            send(stored, EventType.CANCELLED, stored.getStatus(), stored.getBizType(),
+                    stored.getAssistantMessage(), stored.getErrorCode(),
+                    Map.of("text", Objects.toString(stored.getAssistantMessage(), "")));
         }
         return stored;
     }
@@ -160,8 +174,9 @@ public class AiExecutionService {
                 // 把过期的会话变为超时
                 if (conversations.recoverExpired(message)) {
                     tasks.cancel(message.getMessageId());
-                    send(message, MessageOutPutTypeEnum.ERROR, AgentMessageStatusEnum.TIMED_OUT.getStatus(),
-                            null, AiConversationService.TIMEOUT_TEXT, AiConversationService.TIMEOUT_CODE);
+                    send(message, EventType.FAILED, AgentMessageStatusEnum.TIMED_OUT.getStatus(),
+                            null, AiConversationService.TIMEOUT_TEXT, AiConversationService.TIMEOUT_CODE,
+                            Map.of("text", AiConversationService.TIMEOUT_TEXT));
                 }
             } catch (RuntimeException failure) {
                 // 记录单条恢复失败的原因，并继续处理本批的其他候选。
@@ -225,9 +240,39 @@ public class AiExecutionService {
                         String text, String bizData, String errorCode) {
         // 会话服务在同一事务内写入终态并释放该消息的活动位置，事务成功后才对外推送。
         if (conversations.finish(message, status, bizType, text, bizData, errorCode)) {
-            MessageOutPutTypeEnum event = status == AgentMessageStatusEnum.COMPLETE ? MessageOutPutTypeEnum.DONE : MessageOutPutTypeEnum.ERROR;
-            send(message, event, status.getStatus(), bizType, text, errorCode);
+            Map<String, Object> payload = Map.of("text", Objects.toString(text, ""));
+            if (status == AgentMessageStatusEnum.COMPLETE
+                    && ("product_search".equals(bizType) || "query_order".equals(bizType))) {
+                payload = sendCard(message, bizType, text, payload);
+            } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType)
+                    && errorCode != null && bizData != null) {
+                // 指引是否可执行属于业务动作结果，和消息已经回答完成是两种状态。
+                try {
+                    var action = JSON.parseObject(bizData);
+                    if (action != null) payload = Map.of("text", Objects.toString(text, ""), "action", action);
+                } catch (JSONException exception) {
+                    logFailure(message, "MESSAGE_ACTION_INVALID", exception);
+                }
+            }
+            EventType event = status == AgentMessageStatusEnum.COMPLETE ? EventType.COMPLETED : EventType.FAILED;
+            send(message, event, status.getStatus(), bizType, text, errorCode, payload);
         }
+    }
+
+    /** 卡片使用结构化条目。即使卡片过渡事件发布失败，终态仍会携带已落库的完整结果。 */
+    private Map<String, Object> sendCard(AgentMessage message, String bizType, String text, Map<String, Object> fallback) {
+        try {
+            var cards = JSON.parseArray(text);
+            if (cards != null) {
+                Map<String, Object> payload = Map.of("bizType", bizType, "cards", cards);
+                send(message, EventType.BUSINESS_CARD, AgentMessageStatusEnum.NORMAL.getStatus(),
+                        bizType, null, null, payload);
+                return payload;
+            }
+        } catch (JSONException exception) {
+            logFailure(message, "MESSAGE_CARD_INVALID", exception);
+        }
+        return fallback;
     }
 
 
@@ -240,15 +285,25 @@ public class AiExecutionService {
      * @param text AI回复内容
      * @param errorCode 错误码
      */
-    private void send(AgentMessage message, MessageOutPutTypeEnum event, int status,
-                      String bizType, String text, String errorCode) {
+    private void send(AgentMessage message, EventType event, int status,
+                      String bizType, String text, String errorCode, Map<String, Object> payload) {
         MessageSendDTO<Void> reply = new MessageSendDTO<>();
+        reply.setProtocolVersion(1);
         reply.setMessageId(message.getMessageId());
         reply.setUserId(message.getUserId());
         // 用户 ID 用于路由到指定用户的连接，会话 ID 供浏览器将事件关联到正确的会话。
         reply.setConversationId(message.getConversationId());
+        reply.setClientRequestId(message.getClientRequestId());
         reply.setStatus(status);
-        reply.setOutPutType(event.getType());
+        reply.setEventType(event);
+        reply.setPayload(payload);
+        // 兼容现有消息消费者读取的状态字段。新增的进度事件仅由新版协议处理。
+        reply.setOutPutType(switch (event) {
+            case TEXT_DELTA -> MessageOutPutTypeEnum.OUTPUTTING.getType();
+            case COMPLETED, CANCELLED -> MessageOutPutTypeEnum.DONE.getType();
+            case FAILED -> MessageOutPutTypeEnum.ERROR.getType();
+            default -> null;
+        });
         reply.setUserMessage(message.getUserMessage());
         reply.setAssistantMessage(text);
         reply.setBizType(bizType);

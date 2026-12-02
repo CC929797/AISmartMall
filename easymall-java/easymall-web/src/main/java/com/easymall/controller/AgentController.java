@@ -9,7 +9,9 @@ import com.easymall.security.CurrentUser;
 import com.easymall.validation.AiCommentInputs;
 import com.easymall.validation.InputLimits;
 import com.easymall.validation.InputValidator;
+import com.easymall.websocket.WebSocketTicketService;
 import jakarta.annotation.Resource;
+import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
@@ -31,6 +33,8 @@ public class AgentController extends ABaseController{
     private AiConversationService conversations;
     @Resource
     private AiExecutionService aiExecutionService;
+    @Resource
+    private WebSocketTicketService webSocketTickets;
 
     /**
      * 为当前用户新建会话。
@@ -74,6 +78,26 @@ public class AgentController extends ABaseController{
     @GlobalInterceptor(checkLogin = true)
     public ResponseVO getMessage(@PathVariable("id") @Min(1) Integer id) {
         return getSuccessResponseVO(conversations.read(getCurrentUser().userId(), id));
+    }
+
+    /**
+     * HTTP 回包丢失时用发送前生成的请求 ID 查找原消息。
+     */
+    @GetMapping("/conversations/{id}/requests/{clientRequestId}")
+    @GlobalInterceptor(checkLogin = true)
+    public ResponseVO getMessageByRequest(@PathVariable("id") String id, @PathVariable("clientRequestId") String clientRequestId) {
+        return getSuccessResponseVO(conversations.readByRequest(getCurrentUser().userId(), id, clientRequestId));
+    }
+
+    /**
+     * 只有已登录的用户可领票。本次票据的有效期和使用次数独立于 HTTP 登录态。
+     */
+    @PostMapping("/ws-ticket")
+    @GlobalInterceptor(checkLogin = true)
+    public ResponseVO issueWebSocketTicket(HttpServletResponse response) {
+        response.setHeader("Cache-Control", "no-store");
+        // 校验用户标识
+        return getSuccessResponseVO(webSocketTickets.issue(getCurrentUser(), getTokenUserInfo().getToken()));
     }
 
     /**

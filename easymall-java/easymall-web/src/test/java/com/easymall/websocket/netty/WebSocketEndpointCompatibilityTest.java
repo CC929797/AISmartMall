@@ -4,6 +4,7 @@ import com.easymall.entity.dto.MessageSendDTO;
 import com.easymall.security.CurrentUser;
 import com.easymall.security.UserAuthenticationService;
 import com.easymall.websocket.ChannelContextUtils;
+import com.easymall.websocket.WebSocketTicketService;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
@@ -46,6 +47,8 @@ import static org.mockito.Mockito.when;
 /** 使用真实本机网络和协议编解码器，验证前端 WebSocket 地址兼容性与撤销后的推送边界。 */
 class WebSocketEndpointCompatibilityTest {
     private static final String TOKEN = "synthetic-compatibility-token";
+    private static final String TICKET = "synthetic-compatibility-ticket";
+    private static final String ORIGIN = "http://localhost:6001";
     private static final String USER_ID = "WS-COMPAT";
     private static final String REPLY = "synthetic-compatibility-reply";
 
@@ -69,6 +72,10 @@ class WebSocketEndpointCompatibilityTest {
         ReflectionTestUtils.setField(contexts, "userAuthenticationService", authentication);
         HandlerTokenValidation validation = new HandlerTokenValidation();
         ReflectionTestUtils.setField(validation, "channelContextUtils", contexts);
+        WebSocketTicketService tickets = mock(WebSocketTicketService.class);
+        when(tickets.allowsOrigin(ORIGIN)).thenReturn(true);
+        when(tickets.consume(TICKET)).thenReturn(new WebSocketTicketService.Binding(USER_ID, TOKEN));
+        ReflectionTestUtils.setField(validation, "webSocketTickets", tickets);
         HandlerWebSocket handler = new HandlerWebSocket();
         ReflectionTestUtils.setField(handler, "channelContextUtils", contexts);
 
@@ -141,8 +148,8 @@ class WebSocketEndpointCompatibilityTest {
     void configuredEndpointsUpgradeDeliverPrivateReplyAndCloseAfterRevocation(String path) {
         SocketListener listener = new SocketListener();
         try {
-            WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
-                    .buildAsync(uri(path + "?token=" + TOKEN), listener).get(5, TimeUnit.SECONDS);
+            WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).header("Origin", ORIGIN)
+                    .buildAsync(uri(path + "?ticket=" + TICKET), listener).get(5, TimeUnit.SECONDS);
             clients.add(socket);
             assertTrue(handshakeCompleted.get(5, TimeUnit.SECONDS), "服务端必须完成真实协议升级");
 
@@ -162,10 +169,10 @@ class WebSocketEndpointCompatibilityTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"/ws/?token=unknown", "/ws/other?token=synthetic-compatibility-token"})
+    @ValueSource(strings = {"/ws/?ticket=unknown", "/ws/other?ticket=synthetic-compatibility-ticket"})
     void invalidSessionAndUnlistedPathAreRejectedBeforeUpgrade(String path) {
         try {
-            WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3))
+            WebSocket socket = client.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(3)).header("Origin", ORIGIN)
                     .buildAsync(uri(path), new SocketListener()).get(5, TimeUnit.SECONDS);
             clients.add(socket);
             fail("无效会话或未列入白名单的路径不能升级为 WebSocket");

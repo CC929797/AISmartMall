@@ -157,13 +157,10 @@ public class AiConversationService {
         boolean busy = reclaimExpired(conversation);
 
         // 先判断是否为已受理的重试，再检查会话能否接收新请求。相同 ID 和相同正文返回原消息。
-        AgentMessageQuery query = scopedQuery(owner, id);
-        query.setClientRequestId(key);
-        List<AgentMessage> existing = messages.findListByParam(query);
+        AgentMessage original = findRequest(owner, id, key);
         // 如果存在相同 ID 的消息，则返回原消息
         // 防止同一次发送因为网络重试而执行两遍
-        if (!existing.isEmpty()) {
-            AgentMessage original = existing.getFirst();
+        if (original != null) {
             if (!Objects.equals(original.getUserMessage(), text)) {
                 throw new BusinessException(ResponseCodeEnum.CODE_601.getCode(), "该请求 ID 已用于另一条消息。");
             }
@@ -200,6 +197,20 @@ public class AiConversationService {
             return ownedMessage(owner, messageId);
         }
         return message;
+    }
+
+    /**
+     * 用会话与请求 ID 恢复发送结果。返回空表示该请求在此会话中尚无受理记录。
+     */
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public AgentMessage readByRequest(String owner, String conversationId, String clientRequestId) {
+        // 校验conversationId
+        String id = requireUuid(conversationId);
+        // 校验 clientRequestId
+        String key = requireUuid(clientRequestId);
+        // 尝试把正在执行的消息回收
+        reclaimExpired(lockOwned(owner, id));
+        return findRequest(owner, id, key);
     }
 
     /**
@@ -360,6 +371,13 @@ public class AiConversationService {
         query.setUserId(owner);
         query.setConversationId(id);
         return query;
+    }
+
+    private AgentMessage findRequest(String owner, String id, String requestId) {
+        AgentMessageQuery query = scopedQuery(owner, id);
+        query.setClientRequestId(requestId);
+        List<AgentMessage> matches = messages.findListByParam(query);
+        return matches.isEmpty() ? null : matches.getFirst();
     }
 
     /**

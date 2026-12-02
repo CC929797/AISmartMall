@@ -59,10 +59,20 @@ public class ChannelContextUtils {
         channel.close();
     }
 
-    /** 握手时统一解析身份，并绑定仅供服务端使用的不可变会话快照。 */
+    /**
+     * 握手时统一解析身份，并绑定仅供服务端使用的不可变会话快照。
+     */
     public boolean addAuthenticatedContext(String token, Channel channel) {
+        return addAuthenticatedContext(token, null, channel);
+    }
+
+    /**
+     * 票据绑定的用户必须仍与当前有效的 Web 登录会话一致。
+     */
+    public boolean addAuthenticatedContext(String token, String expectedUserId, Channel channel) {
         CurrentUser user = resolve(token);
-        if (!channel.isActive() || user == null || user.role() != CurrentUser.Role.USER) {
+        if (!channel.isActive() || user == null || user.role() != CurrentUser.Role.USER
+                || (expectedUserId != null && !expectedUserId.equals(user.userId()))) {
             return false;
         }
         WebSocketSession session = new WebSocketSession(user, token);
@@ -79,7 +89,9 @@ public class ChannelContextUtils {
         return channel.isActive();
     }
 
-    /** 处理私有消息推送或客户端数据帧前，重新校验当前会话。 */
+    /**
+     * 处理私有消息推送或客户端数据帧前，重新校验当前会话。
+     */
     public boolean isAuthenticated(Channel channel) {
         WebSocketSession session = channel.attr(SESSION).get();
         if (channel.isActive() && session != null) {
@@ -94,7 +106,9 @@ public class ChannelContextUtils {
         return false;
     }
 
-    /** 仅在升级成功且 Netty 已安装 WebSocket 编码器后调用。 */
+    /**
+     * 仅在升级成功且 Netty 已安装 WebSocket 编码器后调用。
+     */
     public void completeHandshake(Channel channel) {
         if (isAuthenticated(channel)) {
             channel.attr(HANDSHAKE_COMPLETE).set(true);
@@ -117,7 +131,9 @@ public class ChannelContextUtils {
         });
     }
 
-    /** Token 为 null 时撤销该用户的全部会话，例如管理员封禁用户时。 */
+    /**
+     * Token 为 null 时撤销该用户的全部会话，例如管理员封禁用户时。
+     */
     public void revokeSessions(String userId, String token) {
         if (userId == null) {
             return;

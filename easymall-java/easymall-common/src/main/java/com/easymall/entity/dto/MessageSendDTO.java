@@ -7,6 +7,7 @@ import lombok.Getter;
 import lombok.Setter;
 
 import java.io.Serializable;
+import java.util.Map;
 
 /**
  * 通过 WebSocket 推送的 AI 消息分片或终态。
@@ -39,6 +40,43 @@ public class MessageSendDTO<T> implements Serializable {
     private String conversationId;
 
     private String userId;
+
+    /** 协议版本与请求 ID 将 WebSocket 事件绑定到 HTTP 发送前创建的占位消息。 */
+    @Getter
+    @Setter
+    private Integer protocolVersion;
+    @Getter
+    @Setter
+    private String clientRequestId;
+
+    /**
+     * Redis 给同一条消息的所有事件分配序号，并按该顺序发布。
+     */
+    @Getter
+    @Setter
+    private Long sequence;
+
+    /**
+     * 事件类型，用于区分消息的不同时态。
+     */
+    @Getter
+    @Setter
+    private EventType eventType;
+
+    /**
+     * 事件负载，包含事件的具体内容。
+     */
+    @Getter
+    @Setter
+    private Map<String, Object> payload;
+
+    public enum EventType {
+        ACCEPTED, STAGE_CHANGED, TEXT_DELTA, BUSINESS_CARD, COMPLETED, FAILED, CANCELLED;
+
+        public boolean terminal() {
+            return this == COMPLETED || this == FAILED || this == CANCELLED;
+        }
+    }
 
     public String getUserMessage() {
         return userMessage;

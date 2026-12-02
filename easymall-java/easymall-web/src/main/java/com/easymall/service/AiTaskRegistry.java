@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 
 /**
  * 管理当前 Web 实例的 AI 在途任务，记录各用户占用的名额和每个任务的取消句柄。
@@ -90,6 +91,7 @@ public class AiTaskRegistry {
         private final String owner;
         private final Disposable.Swap subscription = Disposables.swap();
         private volatile String phase = "QUEUE";
+        private volatile Consumer<String> stageListener = ignored -> {};
         private Integer messageId;
         private boolean reserved;
 
@@ -132,10 +134,20 @@ public class AiTaskRegistry {
         }
 
         /**
+         * 受理后注册阶段事件的发布入口，便于对话页面显示当前进度。
+         */
+        void onStageChanged(Consumer<String> listener) {
+            stageListener = listener;
+        }
+
+        /**
          * 在阶段通过状态校验、即将真正执行时更新，用于记录在何处收到取消。
          */
         void enter(String stage) {
             phase = stage;
+            if (!stopped()) {
+                stageListener.accept(stage);
+            }
         }
 
         String phase() {
