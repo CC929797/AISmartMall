@@ -1,0 +1,26 @@
+{
+  "fixtureVersion": "catalog-v1",
+  "products": [
+    {"key":"dev", "name":"星桥 Dev14 笔记本", "description":"14英寸便携笔记本，适合写代码、Java 开发和日常办公。双规格。", "skus":[{"key":"16", "spec":"16GB / 512GB", "price":4699, "stock":8},{"key":"32", "spec":"32GB / 1TB", "price":5599, "stock":5}]},
+    {"key":"air", "name":"星桥 Air13 笔记本", "description":"13英寸轻薄笔记本，重量1.15千克，适合出差、携带和文档办公。", "skus":[{"key":"16", "spec":"16GB / 512GB", "price":4299, "stock":12}]},
+    {"key":"pro", "name":"星桥 Render16 笔记本", "description":"16英寸独显笔记本，适合视频剪辑、三维渲染和图形设计。", "skus":[{"key":"32", "spec":"32GB / 1TB / 独立显卡", "price":7999, "stock":7}]},
+    {"key":"dual", "name":"云杉 Duo14 笔记本", "description":"14英寸双规格笔记本，适合远程办公。", "skus":[{"key":"8", "spec":"8GB / 256GB", "price":3999, "stock":0},{"key":"16", "spec":"16GB / 512GB", "price":6299, "stock":5}]},
+    {"key":"sold", "name":"杉羽 Office14 笔记本", "description":"14英寸基础办公笔记本，面向学生。", "skus":[{"key":"8", "spec":"8GB / 256GB", "price":3299, "stock":0}]},
+    {"key":"retired", "name":"星桥 Archive10 笔记本", "description":"旧款10英寸笔记本，保留旧索引文档，用于验证下架过滤。", "status":0, "docVersion":1, "publishedVersion":2, "skus":[{"key":"8", "spec":"8GB / 256GB", "price":1999, "stock":10}]},
+    {"key":"pending", "name":"星桥 Pending15 笔记本", "description":"新款15英寸办公笔记本，保留版本未发布的候选。", "docVersion":1, "requestedVersion":2, "publishedVersion":1, "skus":[{"key":"16", "spec":"16GB / 512GB", "price":3799, "stock":10}]},
+    {"key":"headset", "name":"棉鲸 Quiet7 耳机", "description":"无线头戴耳机，支持主动降噪，适合地铁通勤和长途旅行。", "skus":[{"key":"black", "spec":"黑色 / 主动降噪", "price":599, "stock":20}]},
+    {"key":"mouse", "name":"北角 TrackM2 鼠标", "description":"无线静音鼠标，适合图书馆和办公室。", "skus":[{"key":"white", "spec":"白色 / 静音", "price":89, "stock":21}]},
+    {"key":"rod", "name":"溪行 River270 鱼竿", "description":"2.7米便携式溪流钓鱼竿，适合新手溪钓。", "skus":[{"key":"270", "spec":"2.7米 / 伸缩款", "price":169, "stock":14}]}
+  ],
+  "faqs": [
+    {"key":"invoice", "question":"付款后怎么领取电子发票？", "similar":"电子票在哪里开？付款后如何开票？", "answer":"付款后在订单详情申请电子发票，通常在两个工作日内开具。"},
+    {"key":"return", "question":"未拆封配件支持几天退货？", "similar":"未开封配件退货期限；配件拆封后能退吗？", "answer":"未拆封配件自签收起七天内可申请退货。已拆封配件需联系客服核实。"},
+    {"key":"shipping", "question":"普通商品付款后多久出库？", "similar":"付款后什么时候发货？出库时效。", "answer":"普通商品通常在付款后四十八小时内出库，预售商品以页面约定为准。"},
+    {"key":"warranty", "question":"星桥笔记本的整机保修多久？", "similar":"星桥电脑整机保修期。", "answer":"星桥笔记本整机保修十二个月，自签收当日起算。"}
+  ],
+  "orders":[
+    {"key":"own", "owner":"a", "daysAgo":1, "amount":4699, "status":3, "product":"dev"},
+    {"key":"old", "owner":"a", "daysAgo":20, "amount":4299, "status":3, "product":"air"},
+    {"key":"other", "owner":"b", "daysAgo":1, "amount":599, "status":3, "product":"headset"}
+  ]
+}

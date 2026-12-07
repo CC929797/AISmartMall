@@ -244,12 +244,13 @@ public class AiExecutionService {
             if (status == AgentMessageStatusEnum.COMPLETE
                     && ("product_search".equals(bizType) || "query_order".equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
-            } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType)
-                    && errorCode != null && bizData != null) {
+            } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {
                 // 指引是否可执行属于业务动作结果，和消息已经回答完成是两种状态。
                 try {
                     var action = JSON.parseObject(bizData);
-                    if (action != null) payload = Map.of("text", Objects.toString(text, ""), "action", action);
+                    if (action != null) {
+                        payload = Map.of("text", Objects.toString(text, ""), "action", action);
+                    }
                 } catch (JSONException exception) {
                     logFailure(message, "MESSAGE_ACTION_INVALID", exception);
                 }

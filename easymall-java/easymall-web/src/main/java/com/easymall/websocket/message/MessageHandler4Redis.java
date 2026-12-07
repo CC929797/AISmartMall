@@ -85,6 +85,9 @@ public class MessageHandler4Redis  implements MessageHandler {
          * 3) "terminal"
          * 4) "1"
          */
+        /**
+         * 发布到Redis订阅消息：8:{"messageId":123,"eventType":"COMPLETED","payload":{"text":"回答正文"}}
+         */
         redissonClient.getScript(StringCodec.INSTANCE).eval(RScript.Mode.READ_WRITE, PUBLISH_EVENT,
                 RScript.ReturnType.LONG, List.of(SEQUENCE_KEY + messageSendDTO.getMessageId()),
                 JsonUtils.convertObj2Json(messageSendDTO), terminal ? "1" : "0", MESSAGE_TOPIC);

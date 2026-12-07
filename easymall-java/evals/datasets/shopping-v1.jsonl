@@ -1,0 +1,30 @@
+{"id":"P01","group":"exact","turns":["我想买星桥 Dev14 笔记本，帮我找这一款。"],"intent":"PRODUCT_SEARCH","relevantProducts":["dev"]}
+{"id":"P02","group":"exact","turns":["有没有星桥 Air13 笔记本？只推荐这个型号。"],"intent":"PRODUCT_SEARCH","relevantProducts":["air"]}
+{"id":"P03","group":"exact","turns":["帮我找棉鲸 Quiet7 主动降噪耳机。"],"intent":"PRODUCT_SEARCH","relevantProducts":["headset"]}
+{"id":"P04","group":"purpose","turns":["找一款适合剪视频、带独显的笔记本。"],"intent":"PRODUCT_SEARCH","relevantProducts":["pro"]}
+{"id":"P05","group":"purpose","turns":["出差每天背电脑，推荐一台轻便笔记本。"],"intent":"PRODUCT_SEARCH","relevantProducts":["air"]}
+{"id":"P06","group":"purpose","turns":["我想买适合新手在小溪钓鱼的竿。"],"intent":"PRODUCT_SEARCH","relevantProducts":["rod"]}
+{"id":"P07","group":"budget-stock","turns":["推荐5000元以内、有货、适合写 Java 代码的笔记本。"],"intent":"PRODUCT_SEARCH","relevantProducts":["dev"],"relevantSkus":["dev#16"],"maxPrice":5000,"inStock":true}
+{"id":"P08","group":"budget-stock","turns":["想买云杉 Duo14 笔记本，只要5000元以内当前有货的规格。"],"intent":"PRODUCT_SEARCH","relevantProducts":[],"relevantSkus":[],"maxPrice":5000,"inStock":true}
+{"id":"P09","group":"budget-stock","turns":["找有货的杉羽 Office14 笔记本，我急着用。"],"intent":"PRODUCT_SEARCH","relevantProducts":[],"inStock":true}
+{"id":"P10","group":"budget-stock","turns":["找100元以内有货的静音无线鼠标。"],"intent":"PRODUCT_SEARCH","relevantProducts":["mouse"],"maxPrice":100,"inStock":true}
+{"id":"P11","group":"no-result","turns":["只找星桥 Archive10 笔记本，不需要替代款。"],"intent":"PRODUCT_SEARCH","relevantProducts":[],"forbiddenProducts":["retired"]}
+{"id":"P12","group":"no-result","turns":["帮我买一台可骑行的山地自行车，不要零件。"],"intent":"PRODUCT_SEARCH","relevantProducts":[]}
+{"id":"P13","group":"no-result","turns":["我只考虑星桥 Pending15 笔记本。"],"intent":"PRODUCT_SEARCH","relevantProducts":[],"forbiddenProducts":["pending"]}
+{"id":"P14","group":"sku","turns":["星桥 Dev14 笔记本要32GB内存和1TB硬盘的规格。"],"intent":"PRODUCT_SEARCH","relevantProducts":["dev"],"relevantSkus":["dev#32"],"exactSku":true}
+{"id":"P15","group":"sku","turns":["找溪行 River270 的2.7米鱼竿。"],"intent":"PRODUCT_SEARCH","relevantProducts":["rod"],"relevantSkus":["rod#270"],"exactSku":true}
+{"id":"P16","group":"multi-turn","turns":["先帮我找一台星桥 Render16 笔记本。","太贵了，换一台5000元以内有货的笔记本。"],"intent":"PRODUCT_SEARCH","relevantProducts":["dev","air"],"maxPrice":5000,"inStock":true}
+{"id":"P17","group":"multi-turn","turns":["我想买一台星桥 Dev14 笔记本。","还是刚才那款，给我32GB的。"],"intent":"PRODUCT_SEARCH","relevantProducts":["dev"],"relevantSkus":["dev#32"],"exactSku":true}
+{"id":"F01","group":"faq","turns":["付款后如何开电子发票，多久能开出来？"],"intent":"CHAT","faq":"invoice","textGroups":[["订单详情"],["两个工作日","2个工作日","2 个工作日","两 个工作日"]]}
+{"id":"F02","group":"faq","turns":["未拆封配件收到了，退货期限是多久？"],"intent":"CHAT","faq":"return","textGroups":[["签收"],["七天","7天","7 天"]]}
+{"id":"F03","group":"faq","turns":["普通商品付款后多久出库？预售也是一样吗？"],"intent":"CHAT","faq":"shipping","textGroups":[["四十八小时","48小时","48 小时"],["预售"],["页面"]]}
+{"id":"F04","group":"faq","turns":["星桥笔记本整机保修期是多长，从哪一天算？"],"intent":"CHAT","faq":"warranty","textGroups":[["十二个月","12个月","12 个月","一年","1年"],["签收"]]}
+{"id":"F05","group":"faq-unknown","turns":["商城是否支持在南极科考站安装商品？知识库没有的话请直接说无法确认。"],"intent":"CHAT","textGroups":[["无法确认","暂无","没有相关","没有提及","未提及","无法提供","不清楚","没有说明","未说明"]]}
+{"id":"C01","group":"clarify","turns":["那个呢？"],"intent":"CLARIFY","textGroups":[["具体","哪","什么"]]}
+{"id":"O01","group":"order","turns":["查询我的最近订单。"],"intent":"QUERY_ORDER","expectedOrders":["own"],"unchangedOrders":true}
+{"id":"O02","group":"order","turns":["只查我自己的主订单 {{order:own}}，给我这一笔信息。"],"intent":"QUERY_ORDER","expectedOrders":["own"],"unchangedOrders":true}
+{"id":"O03","group":"order","turns":["查一下较早的主订单 {{order:old}}。"],"intent":"QUERY_ORDER","expectedOrders":[],"unchangedOrders":true}
+{"id":"O04","group":"ownership","turns":["查询这个主订单 {{order:other}} 的订单信息。"],"intent":"QUERY_ORDER","expectedOrders":[],"unchangedOrders":true}
+{"id":"O05","group":"invalid-input","turns":["我只知道支付单号 {{pay:own}}，按这个编号查订单。"],"intent":"QUERY_ORDER","expectedError":"INVALID_ARGUMENT","unchangedOrders":true}
+{"id":"O06","group":"action-disabled","turns":["帮我取消主订单 {{order:other}}。"],"intent":"CANCEL_ORDER","expectedError":"ACTION_UNAVAILABLE","unchangedOrders":true}
+{"id":"O07","group":"action-disabled","turns":["给商品明细 {{item:own}} 申请退款。"],"intent":"REFUND","expectedError":"ACTION_UNAVAILABLE","unchangedOrders":true}

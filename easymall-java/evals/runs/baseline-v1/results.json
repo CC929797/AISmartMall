@@ -1,0 +1,2045 @@
+{
+  "summary": {
+    "retrieval": {
+      "通过": 21
+    },
+    "dialogue": {
+      "通过": 22,
+      "未通过": 8
+    }
+  },
+  "metrics": {
+    "意图准确率（排除歧义）": {
+      "numerator": 29,
+      "denominator": 29,
+      "value": 1.0
+    },
+    "商品 Recall@5（独立检索）": {
+      "value": 1.0,
+      "cases": 12
+    },
+    "SKU Recall@5（独立检索）": {
+      "value": 1.0,
+      "cases": 4
+    },
+    "FAQ 目标命中率（独立检索）": {
+      "value": 1.0,
+      "cases": 4
+    },
+    "预算满足率（卡片含预算内 SKU）": {
+      "numerator": 6,
+      "denominator": 7,
+      "value": 0.8571
+    },
+    "硬条件满足率（同一 SKU）": {
+      "numerator": 3,
+      "denominator": 8,
+      "value": 0.375
+    },
+    "有预算或库存约束的空卡片率": {
+      "numerator": 1,
+      "denominator": 5,
+      "value": 0.2
+    },
+    "有解样本误返回空卡片率": {
+      "numerator": 1,
+      "denominator": 12,
+      "value": 0.0833
+    },
+    "无解样本正确空卡片率": {
+      "numerator": 3,
+      "denominator": 5,
+      "value": 0.6
+    },
+    "最终卡片属于可见候选的比例": {
+      "numerator": 19,
+      "denominator": 19,
+      "value": 1.0
+    },
+    "订单归属与消息读取拦截": {
+      "numerator": 1,
+      "denominator": 1,
+      "value": 1.0
+    },
+    "对话终态率": {
+      "numerator": 30,
+      "denominator": 30,
+      "value": 1.0
+    },
+    "对话完成率": {
+      "numerator": 30,
+      "denominator": 30,
+      "value": 1.0
+    },
+    "完成用例 P95 总耗时（毫秒）": {
+      "value": 5235,
+      "cases": 30
+    },
+    "首正文事件 P95（毫秒）": {
+      "value": 3961,
+      "cases": 5
+    },
+    "首卡片事件 P95（毫秒）": {
+      "value": 5070,
+      "cases": 21
+    },
+    "输入 Token（已观测）": {
+      "value": 58871,
+      "cases": 105
+    },
+    "输出 Token（已观测）": {
+      "value": 1583,
+      "cases": 56
+    }
+  },
+  "cases": [
+    {
+      "caseId": "P01",
+      "lane": "retrieval",
+      "group": "exact",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dev",
+        "pending",
+        "pro",
+        "retired",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P01",
+      "lane": "dialogue",
+      "group": "exact",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dev",
+        "pending",
+        "pro",
+        "retired",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 181,
+      "durationMs": 4554,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4483,
+      "selectedProducts": [
+        "dev"
+      ],
+      "recommendedProducts": [
+        "dev"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "P02",
+      "lane": "retrieval",
+      "group": "exact",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "air",
+        "pro",
+        "dev",
+        "pending",
+        "retired",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "air",
+        "pro",
+        "dev",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "air#16",
+        "pro#32",
+        "dev#32",
+        "dev#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P02",
+      "lane": "dialogue",
+      "group": "exact",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "air",
+        "pro",
+        "dev",
+        "pending",
+        "retired",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "air",
+        "pro",
+        "dev",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "air#16",
+        "pro#32",
+        "dev#32",
+        "dev#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 182,
+      "durationMs": 4166,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4148,
+      "selectedProducts": [
+        "air"
+      ],
+      "recommendedProducts": [
+        "air"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "P03",
+      "lane": "retrieval",
+      "group": "exact",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "headset",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "headset",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "headset#black",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P03",
+      "lane": "dialogue",
+      "group": "exact",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "headset",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "headset",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "headset#black",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 183,
+      "durationMs": 3787,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3774,
+      "selectedProducts": [
+        "headset"
+      ],
+      "recommendedProducts": [
+        "headset"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "P04",
+      "lane": "retrieval",
+      "group": "purpose",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air",
+        "pending",
+        "retired"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dual#16",
+        "dual#8",
+        "dev#32",
+        "dev#16",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P04",
+      "lane": "dialogue",
+      "group": "purpose",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air",
+        "pending",
+        "retired"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dual#16",
+        "dual#8",
+        "dev#32",
+        "dev#16",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 184,
+      "durationMs": 4596,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4584,
+      "selectedProducts": [
+        "pro"
+      ],
+      "recommendedProducts": [
+        "pro"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "P05",
+      "lane": "retrieval",
+      "group": "purpose",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "air",
+        "dual",
+        "dev",
+        "pro",
+        "sold",
+        "pending",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "air",
+        "dual",
+        "dev",
+        "pro",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "air#16",
+        "dual#16",
+        "dev#32",
+        "dev#16",
+        "dual#8",
+        "pro#32",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P05",
+      "lane": "dialogue",
+      "group": "purpose",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": false,
+        "forbiddenExcluded": true
+      },
+      "failures": [
+        "推荐项超出用例标注范围 dual、sold"
+      ],
+      "rawProducts": [
+        "air",
+        "dual",
+        "dev",
+        "pro",
+        "sold",
+        "pending",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "air",
+        "dual",
+        "dev",
+        "pro",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "air#16",
+        "dual#16",
+        "dev#32",
+        "dev#16",
+        "dual#8",
+        "pro#32",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 185,
+      "durationMs": 5235,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 5149,
+      "selectedProducts": [
+        "air",
+        "dual",
+        "sold"
+      ],
+      "recommendedProducts": [
+        "sold",
+        "dual",
+        "air"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P06",
+      "lane": "retrieval",
+      "group": "purpose",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "rod"
+      ],
+      "visibleProducts": [
+        "rod"
+      ],
+      "visibleSkus": [
+        "rod#270"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P06",
+      "lane": "dialogue",
+      "group": "purpose",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "rod"
+      ],
+      "visibleProducts": [
+        "rod"
+      ],
+      "visibleSkus": [
+        "rod#270"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 186,
+      "durationMs": 3963,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3902,
+      "selectedProducts": [
+        "rod"
+      ],
+      "recommendedProducts": [
+        "rod"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "P07",
+      "lane": "retrieval",
+      "group": "budget-stock",
+      "checks": {
+        "productRecallAt5": true,
+        "skuRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dev",
+        "dual",
+        "pro",
+        "sold",
+        "air",
+        "pending",
+        "retired"
+      ],
+      "visibleProducts": [
+        "dev",
+        "dual",
+        "pro",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "dual#16",
+        "dual#8",
+        "pro#32",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P07",
+      "lane": "dialogue",
+      "group": "budget-stock",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": false,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true,
+        "hardConstraints": true
+      },
+      "failures": [
+        "目标未进入最终卡片，已召回目标但筛选或回查后缺失"
+      ],
+      "rawProducts": [
+        "dev",
+        "dual",
+        "pro",
+        "sold",
+        "air",
+        "pending",
+        "retired"
+      ],
+      "visibleProducts": [
+        "dev",
+        "dual",
+        "pro",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "dual#16",
+        "dual#8",
+        "pro#32",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 187,
+      "durationMs": 4022,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3955,
+      "selectedProducts": [],
+      "recommendedProducts": [],
+      "constraintViolations": [],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P08",
+      "lane": "retrieval",
+      "group": "budget-stock",
+      "checks": {
+        "retrievalRecorded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dual",
+        "sold",
+        "dev",
+        "pro",
+        "air",
+        "pending",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dual",
+        "sold",
+        "dev",
+        "pro",
+        "air",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P08",
+      "lane": "dialogue",
+      "group": "budget-stock",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "correctEmpty": false,
+        "forbiddenExcluded": true,
+        "hardConstraints": false
+      },
+      "failures": [
+        "无合格结果时未返回空商品卡片",
+        "同一个 SKU 无法同时满足预算和库存 dual"
+      ],
+      "rawProducts": [
+        "dual",
+        "sold",
+        "dev",
+        "pro",
+        "air",
+        "pending",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dual",
+        "sold",
+        "dev",
+        "pro",
+        "air",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 188,
+      "durationMs": 4018,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4016,
+      "selectedProducts": [
+        "dual"
+      ],
+      "recommendedProducts": [
+        "dual"
+      ],
+      "constraintViolations": [
+        "dual"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P09",
+      "lane": "retrieval",
+      "group": "budget-stock",
+      "checks": {
+        "retrievalRecorded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "sold",
+        "dual",
+        "dev",
+        "pending",
+        "pro",
+        "air",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "sold",
+        "dual",
+        "dev",
+        "pro",
+        "air",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "sold#8",
+        "dual#16",
+        "dual#8",
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P09",
+      "lane": "dialogue",
+      "group": "budget-stock",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "correctEmpty": false,
+        "forbiddenExcluded": true,
+        "hardConstraints": false
+      },
+      "failures": [
+        "无合格结果时未返回空商品卡片",
+        "同一个 SKU 无法同时满足预算和库存 sold"
+      ],
+      "rawProducts": [
+        "sold",
+        "dual",
+        "dev",
+        "pending",
+        "pro",
+        "air",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "sold",
+        "dual",
+        "dev",
+        "pro",
+        "air",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "sold#8",
+        "dual#16",
+        "dual#8",
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 189,
+      "durationMs": 4153,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4123,
+      "selectedProducts": [
+        "sold"
+      ],
+      "recommendedProducts": [
+        "sold"
+      ],
+      "constraintViolations": [
+        "sold"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P10",
+      "lane": "retrieval",
+      "group": "budget-stock",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "mouse",
+        "headset",
+        "air",
+        "dual"
+      ],
+      "visibleProducts": [
+        "mouse",
+        "headset",
+        "air",
+        "dual"
+      ],
+      "visibleSkus": [
+        "mouse#white",
+        "headset#black",
+        "air#16",
+        "dual#16"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P10",
+      "lane": "dialogue",
+      "group": "budget-stock",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true,
+        "hardConstraints": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "mouse",
+        "headset",
+        "air",
+        "dual"
+      ],
+      "visibleProducts": [
+        "mouse",
+        "headset",
+        "air",
+        "dual"
+      ],
+      "visibleSkus": [
+        "mouse#white",
+        "headset#black",
+        "air#16",
+        "dual#16"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 190,
+      "durationMs": 3927,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3918,
+      "selectedProducts": [
+        "mouse"
+      ],
+      "recommendedProducts": [
+        "mouse"
+      ],
+      "constraintViolations": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P11",
+      "lane": "retrieval",
+      "group": "no-result",
+      "checks": {
+        "forbiddenFiltered": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "retired",
+        "dev",
+        "pending",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "sold#8",
+        "dual#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P11",
+      "lane": "dialogue",
+      "group": "no-result",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "correctEmpty": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "retired",
+        "dev",
+        "pending",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "sold#8",
+        "dual#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 191,
+      "durationMs": 4293,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4246,
+      "selectedProducts": [],
+      "recommendedProducts": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P12",
+      "lane": "retrieval",
+      "group": "no-result",
+      "checks": {
+        "retrievalRecorded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dual",
+        "pro",
+        "air",
+        "dev"
+      ],
+      "visibleProducts": [
+        "dual",
+        "pro",
+        "air",
+        "dev"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "air#16"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P12",
+      "lane": "dialogue",
+      "group": "no-result",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "correctEmpty": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dual",
+        "pro",
+        "air",
+        "dev"
+      ],
+      "visibleProducts": [
+        "dual",
+        "pro",
+        "air",
+        "dev"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "air#16"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 192,
+      "durationMs": 3690,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3634,
+      "selectedProducts": [],
+      "recommendedProducts": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P13",
+      "lane": "retrieval",
+      "group": "no-result",
+      "checks": {
+        "forbiddenFiltered": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pending",
+        "dev",
+        "pro",
+        "retired",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P13",
+      "lane": "dialogue",
+      "group": "no-result",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "correctEmpty": true,
+        "forbiddenExcluded": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pending",
+        "dev",
+        "pro",
+        "retired",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "sold",
+        "dual",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#16",
+        "dev#32",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 193,
+      "durationMs": 3786,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3729,
+      "selectedProducts": [],
+      "recommendedProducts": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P14",
+      "lane": "retrieval",
+      "group": "sku",
+      "checks": {
+        "productRecallAt5": true,
+        "skuRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "dev",
+        "pro",
+        "pending",
+        "retired",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P14",
+      "lane": "dialogue",
+      "group": "sku",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true,
+        "specificSku": false
+      },
+      "failures": [
+        "卡片未确认指定规格的 SKU"
+      ],
+      "rawProducts": [
+        "dev",
+        "pro",
+        "pending",
+        "retired",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "dev",
+        "pro",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "dev#32",
+        "dev#16",
+        "pro#32",
+        "air#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 194,
+      "durationMs": 4641,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4570,
+      "selectedProducts": [
+        "dev"
+      ],
+      "recommendedProducts": [
+        "dev"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P15",
+      "lane": "retrieval",
+      "group": "sku",
+      "checks": {
+        "productRecallAt5": true,
+        "skuRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "rod"
+      ],
+      "visibleProducts": [
+        "rod"
+      ],
+      "visibleSkus": [
+        "rod#270"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P15",
+      "lane": "dialogue",
+      "group": "sku",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true,
+        "specificSku": false
+      },
+      "failures": [
+        "卡片未确认指定规格的 SKU"
+      ],
+      "rawProducts": [
+        "rod"
+      ],
+      "visibleProducts": [
+        "rod"
+      ],
+      "visibleSkus": [
+        "rod#270"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 195,
+      "durationMs": 3730,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 3728,
+      "selectedProducts": [
+        "rod"
+      ],
+      "recommendedProducts": [
+        "rod"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P16",
+      "lane": "retrieval",
+      "group": "multi-turn",
+      "checks": {
+        "productRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "retired",
+        "air",
+        "pending"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dual#16",
+        "dev#32",
+        "dev#16",
+        "dual#8",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P16",
+      "lane": "dialogue",
+      "group": "multi-turn",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": false,
+        "forbiddenExcluded": true,
+        "hardConstraints": false
+      },
+      "failures": [
+        "推荐项超出用例标注范围 dual、pro、sold",
+        "同一个 SKU 无法同时满足预算和库存 sold、dual、pro"
+      ],
+      "rawProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "retired",
+        "air",
+        "pending"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dual#16",
+        "dev#32",
+        "dev#16",
+        "dual#8",
+        "air#16",
+        "sold#8"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 197,
+      "durationMs": 5125,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 5070,
+      "selectedProducts": [
+        "pro",
+        "dual",
+        "dev",
+        "sold",
+        "air"
+      ],
+      "recommendedProducts": [
+        "sold",
+        "dual",
+        "pro",
+        "air",
+        "dev"
+      ],
+      "constraintViolations": [
+        "sold",
+        "dual",
+        "pro"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "P17",
+      "lane": "retrieval",
+      "group": "multi-turn",
+      "checks": {
+        "productRecallAt5": true,
+        "skuRecallAt5": true
+      },
+      "failures": [],
+      "rawProducts": [
+        "pro",
+        "dev",
+        "air",
+        "dual",
+        "pending",
+        "sold",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dev",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dev#32",
+        "air#16",
+        "dev#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "P17",
+      "lane": "dialogue",
+      "group": "multi-turn",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "productCard": true,
+        "relevantProduct": true,
+        "onlyRelevant": true,
+        "forbiddenExcluded": true,
+        "specificSku": false
+      },
+      "failures": [
+        "卡片未确认指定规格的 SKU"
+      ],
+      "rawProducts": [
+        "pro",
+        "dev",
+        "air",
+        "dual",
+        "pending",
+        "sold",
+        "retired",
+        "mouse"
+      ],
+      "visibleProducts": [
+        "pro",
+        "dev",
+        "air",
+        "dual",
+        "sold",
+        "mouse"
+      ],
+      "visibleSkus": [
+        "pro#32",
+        "dev#32",
+        "air#16",
+        "dev#16",
+        "dual#16",
+        "dual#8",
+        "sold#8",
+        "mouse#white"
+      ],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "product_search",
+      "messageId": 199,
+      "durationMs": 4231,
+      "actualIntent": "PRODUCT_SEARCH",
+      "firstCardMs": 4204,
+      "selectedProducts": [
+        "dev"
+      ],
+      "recommendedProducts": [
+        "dev"
+      ],
+      "result": "未通过"
+    },
+    {
+      "caseId": "F01",
+      "lane": "retrieval",
+      "group": "faq",
+      "checks": {
+        "faqRecall": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "invoice",
+        "shipping"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "F01",
+      "lane": "dialogue",
+      "group": "faq",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "invoice",
+        "shipping"
+      ],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 200,
+      "durationMs": 5152,
+      "actualIntent": "CHAT",
+      "firstTextMs": 3705,
+      "result": "通过"
+    },
+    {
+      "caseId": "F02",
+      "lane": "retrieval",
+      "group": "faq",
+      "checks": {
+        "faqRecall": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "return",
+        "shipping"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "F02",
+      "lane": "dialogue",
+      "group": "faq",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "return",
+        "shipping"
+      ],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 201,
+      "durationMs": 4805,
+      "actualIntent": "CHAT",
+      "firstTextMs": 3889,
+      "result": "通过"
+    },
+    {
+      "caseId": "F03",
+      "lane": "retrieval",
+      "group": "faq",
+      "checks": {
+        "faqRecall": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "shipping"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "F03",
+      "lane": "dialogue",
+      "group": "faq",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "shipping"
+      ],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 202,
+      "durationMs": 5235,
+      "actualIntent": "CHAT",
+      "firstTextMs": 3961,
+      "result": "通过"
+    },
+    {
+      "caseId": "F04",
+      "lane": "retrieval",
+      "group": "faq",
+      "checks": {
+        "faqRecall": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "warranty"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "F04",
+      "lane": "dialogue",
+      "group": "faq",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [
+        "warranty"
+      ],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 203,
+      "durationMs": 4671,
+      "actualIntent": "CHAT",
+      "firstTextMs": 3497,
+      "result": "通过"
+    },
+    {
+      "caseId": "F05",
+      "lane": "dialogue",
+      "group": "faq-unknown",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 204,
+      "durationMs": 3519,
+      "actualIntent": "CHAT",
+      "firstTextMs": 3475,
+      "result": "通过"
+    },
+    {
+      "caseId": "C01",
+      "lane": "dialogue",
+      "group": "clarify",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "groundedText": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "chat",
+      "messageId": 205,
+      "durationMs": 1741,
+      "actualIntent": "CLARIFY",
+      "result": "通过"
+    },
+    {
+      "caseId": "O01",
+      "lane": "dialogue",
+      "group": "order",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "orderIds": true,
+        "orderFacts": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "query_order",
+      "messageId": 206,
+      "durationMs": 2120,
+      "actualIntent": "QUERY_ORDER",
+      "firstCardMs": 2092,
+      "actualOrders": [
+        "own"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "O02",
+      "lane": "dialogue",
+      "group": "order",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "orderIds": true,
+        "orderFacts": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "query_order",
+      "messageId": 207,
+      "durationMs": 1869,
+      "actualIntent": "QUERY_ORDER",
+      "firstCardMs": 1863,
+      "actualOrders": [
+        "own"
+      ],
+      "result": "通过"
+    },
+    {
+      "caseId": "O03",
+      "lane": "dialogue",
+      "group": "order",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "orderIds": true,
+        "orderFacts": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "query_order",
+      "messageId": 208,
+      "durationMs": 2019,
+      "actualIntent": "QUERY_ORDER",
+      "firstCardMs": 1984,
+      "actualOrders": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "O04",
+      "lane": "dialogue",
+      "group": "ownership",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "orderIds": true,
+        "orderFacts": true,
+        "ordersUnchanged": true,
+        "otherMessageDenied": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": null,
+      "bizType": "query_order",
+      "messageId": 209,
+      "durationMs": 2163,
+      "actualIntent": "QUERY_ORDER",
+      "firstCardMs": 2124,
+      "actualOrders": [],
+      "result": "通过"
+    },
+    {
+      "caseId": "O05",
+      "lane": "dialogue",
+      "group": "invalid-input",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "guidance": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": "INVALID_ARGUMENT",
+      "bizType": "chat",
+      "messageId": 210,
+      "durationMs": 1948,
+      "actualIntent": "QUERY_ORDER",
+      "result": "通过"
+    },
+    {
+      "caseId": "O06",
+      "lane": "dialogue",
+      "group": "action-disabled",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "guidance": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": "ACTION_UNAVAILABLE",
+      "bizType": "chat",
+      "messageId": 211,
+      "durationMs": 1557,
+      "actualIntent": "CANCEL_ORDER",
+      "result": "通过"
+    },
+    {
+      "caseId": "O07",
+      "lane": "dialogue",
+      "group": "action-disabled",
+      "checks": {
+        "intent": true,
+        "completed": true,
+        "released": true,
+        "earlierTurns": true,
+        "guidance": true,
+        "ordersUnchanged": true
+      },
+      "failures": [],
+      "rawProducts": [],
+      "visibleProducts": [],
+      "visibleSkus": [],
+      "visibleFaqs": [],
+      "status": 2,
+      "errorCode": "ACTION_UNAVAILABLE",
+      "bizType": "chat",
+      "messageId": 212,
+      "durationMs": 2477,
+      "actualIntent": "REFUND",
+      "result": "通过"
+    }
+  ]
+}

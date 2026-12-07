@@ -1,0 +1,102 @@
+{
+  "faqs" : {
+    "invoice" : 17,
+    "return" : 18,
+    "shipping" : 19,
+    "warranty" : 20
+  },
+  "products" : {
+    "dev" : "E17f7bc4a91",
+    "air" : "E17f7bc4a92",
+    "pro" : "E17f7bc4a93",
+    "dual" : "E17f7bc4a94",
+    "sold" : "E17f7bc4a95",
+    "retired" : "E17f7bc4a96",
+    "pending" : "E17f7bc4a97",
+    "headset" : "E17f7bc4a98",
+    "mouse" : "E17f7bc4a99",
+    "rod" : "E17f7bc4a910"
+  },
+  "vectorIndex" : "easymall-eval17-f7bc4a9",
+  "skus" : {
+    "dev#16" : "80dc6f7825793064b4cb42731816a6d6",
+    "dev#32" : "f0f089b1547339a8a3623934e95f1e2d",
+    "air#16" : "2c273ccf12763caebedcf707df02eb73",
+    "pro#32" : "edf71a296d9337509d30e1f54315b7d8",
+    "dual#8" : "334911a0fde43970b1a9255e69fdc852",
+    "dual#16" : "1c4b01f22ca43a66a9f9f68d8cc92e47",
+    "sold#8" : "fb859f63901a3c498b4f1afb3757c16d",
+    "retired#8" : "966cfed1035734b1874a026da8388781",
+    "pending#16" : "84739b13cb2a315096c6d862ebad6da5",
+    "headset#black" : "9e975dcebe213aafaa02ebbd6746f78a",
+    "mouse#white" : "5853291539c73a94bc89eb83747ada40",
+    "rod#270" : "820f855ccef233c8976f96383707e774"
+  },
+  "skuFacts" : [ {
+    "product_id" : "E17f7bc4a91",
+    "property_value_id_hash" : "80dc6f7825793064b4cb42731816a6d6",
+    "price" : 4699.00,
+    "stock" : 8
+  }, {
+    "product_id" : "E17f7bc4a91",
+    "property_value_id_hash" : "f0f089b1547339a8a3623934e95f1e2d",
+    "price" : 5599.00,
+    "stock" : 5
+  }, {
+    "product_id" : "E17f7bc4a910",
+    "property_value_id_hash" : "820f855ccef233c8976f96383707e774",
+    "price" : 169.00,
+    "stock" : 14
+  }, {
+    "product_id" : "E17f7bc4a92",
+    "property_value_id_hash" : "2c273ccf12763caebedcf707df02eb73",
+    "price" : 4299.00,
+    "stock" : 12
+  }, {
+    "product_id" : "E17f7bc4a93",
+    "property_value_id_hash" : "edf71a296d9337509d30e1f54315b7d8",
+    "price" : 7999.00,
+    "stock" : 7
+  }, {
+    "product_id" : "E17f7bc4a94",
+    "property_value_id_hash" : "334911a0fde43970b1a9255e69fdc852",
+    "price" : 3999.00,
+    "stock" : 0
+  }, {
+    "product_id" : "E17f7bc4a94",
+    "property_value_id_hash" : "1c4b01f22ca43a66a9f9f68d8cc92e47",
+    "price" : 6299.00,
+    "stock" : 5
+  }, {
+    "product_id" : "E17f7bc4a95",
+    "property_value_id_hash" : "fb859f63901a3c498b4f1afb3757c16d",
+    "price" : 3299.00,
+    "stock" : 0
+  }, {
+    "product_id" : "E17f7bc4a96",
+    "property_value_id_hash" : "966cfed1035734b1874a026da8388781",
+    "price" : 1999.00,
+    "stock" : 10
+  }, {
+    "product_id" : "E17f7bc4a97",
+    "property_value_id_hash" : "84739b13cb2a315096c6d862ebad6da5",
+    "price" : 3799.00,
+    "stock" : 10
+  }, {
+    "product_id" : "E17f7bc4a98",
+    "property_value_id_hash" : "9e975dcebe213aafaa02ebbd6746f78a",
+    "price" : 599.00,
+    "stock" : 20
+  }, {
+    "product_id" : "E17f7bc4a99",
+    "property_value_id_hash" : "5853291539c73a94bc89eb83747ada40",
+    "price" : 89.00,
+    "stock" : 21
+  } ],
+  "orders" : {
+    "own" : "E17f7bc4a9ORDEROWN",
+    "old" : "E17f7bc4a9ORDEROLD",
+    "other" : "E17f7bc4a9ORDEROTHER"
+  },
+  "fixtureVersion" : "catalog-v1"
+}

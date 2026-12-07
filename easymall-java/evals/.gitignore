@@ -1,0 +1,4 @@
+/__pycache__/
+/runs/[0-9]*/
+/runs/*/files/
+/runs/*/maven.log
