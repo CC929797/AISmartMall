@@ -145,7 +145,7 @@ public class ChatComponent {
                 + "用户明确指定商品属性时，property 填属性名，value 填本轮原话中的属性值，保留原写法。"
                 + "商城可以有自定义属性，例如功能配置、刀头数量。‘要三刀头的剃须刀’可提取 property 为‘刀头数量’，value 为‘三刀头’。"
                 + "已经用 property 和 value 表达的条件不要再填进 unsupportedSpec。"
-                + "预算、是否有货、容量、长度、重量交给后端解析。"
+                + "预算、是否有货、容量、长度、重量及服装的字母尺码交给后端解析。"
                 + "明确要求其他无法表达的规格时，unsupportedSpec 填具体规格片段，例如‘144Hz’。"
                 + "预算、库存、容量、长度、重量和上轮商品指代均不能填入 unsupportedSpec。"
                 + "询问商品规格的连续追问仍是 PRODUCT_SEARCH。禁止猜测未提供的属性。";
@@ -247,32 +247,56 @@ public class ChatComponent {
      */
     private Mono<Answer> searchProduct(AgentMessage message, Execution execution, IntentResult intent, ShoppingFollowUp followUp) {
         String question = followUp.question();
-        // 用完整问句提取条件。例如「帮我找有货的牛肉」会保留 inStock=true，供后续 SKU 校验。
+        // 用完整问句提取条件。「帮我找有货的牛肉」会保留库存要求，「绿色的 XL 码的衣服」会同时保留颜色和尺码。
         ShoppingRequirement requirement = RequirementExtractor.extract(question, intent.shopping(), followUp.productId());
         if (requirement.clarification() != null) {
             return Mono.just(RequirementExtractor.PRODUCT_TARGET_QUESTION.equals(requirement.clarification())
                     ? Answer.askProductTarget() : Answer.chat(requirement.clarification()));
         }
+        // 如果需要商品目标，则询问商品目标
         if (followUp.needsProductTarget()) {
             return Mono.just(Answer.askProductTarget());
         }
-        // 用「帮我找牛肉」召回候选，避免库存描述影响商品词的相似度。完整的 requirement 会继续传给事实服务。
-        String searchQuery = RequirementExtractor.productSearchQuery(question, requirement.inStock());
+        // 召回优先使用商品词，避免库存描述或服装尺码影响相似度。完整的 requirement 继续传给事实服务。
+        String searchQuery = RequirementExtractor.productSearchQuery(question, requirement);
         // 向量召回使用 RETRIEVAL 阶段的超时配置，默认 15 秒。
         return stages.blocking(message, execution, Phase.RETRIEVAL, () -> retrieve(searchQuery, RagDataTypeEnum.PRODUCT, 0.45, 30))
                 .flatMap(documents -> {
                     // 提取商品 ID
                     List<String> ids = documents.stream().map(ChatComponent::productId).filter(Objects::nonNull).distinct().toList();
                     List<String> priorIds = followUp.productId() == null ? followUp.priorCandidates() : List.of(followUp.productId());
-                    if (ids.isEmpty() && priorIds.isEmpty()) {
+                    // 「衣服」等宽泛问法即使没有向量候选，也进入查询阶段，让商城分类有机会补充候选。
+                    if (ids.isEmpty() && priorIds.isEmpty() && !ProductFactService.isClothingAlias(requirement.category())) {
                         return Mono.just(productAnswer(List.of()));
                     }
-                    // 按候选 ID 查 MySQL。即使向量命中了牛肉干，也要有一条符合本轮条件的 SKU 才能推荐。
+                    // 按候选 ID 查 MySQL，只有找到一条符合本轮条件的 SKU，才能生成这件商品的推荐结果。
                     // MySQL 回查使用 QUERY 阶段的超时配置，默认 10 秒。
                     return stages.blocking(message, execution, Phase.QUERY,
-                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> productFacts.match(withPriorCandidates(ids, priorIds), requirement)))
+                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> matchProducts(ids, priorIds, requirement)))
                             .flatMap(matches -> recommend(message, execution, documents, matches, requirement, followUp, searchQuery, intent.data()));
                 });
+    }
+
+    /**
+     * 先校验本轮召回的候选和可继续引用的历史商品。如果没有合格结果且用户用了「衣服」或「服装」，
+     * 再按商城服装分类查一批候选。两次都使用同一份购物需求，颜色、尺码、预算和库存等条件会逐项核对。
+     *
+     * @param retrieved 本轮向量召回得到的商品 ID，按召回顺序排列
+     * @param prior 从会话上下文取出的商品 ID，合并前需要重新检查发布状态
+     * @param requirement 本轮的完整购物条件
+     * @return 含有通过校验的 SKU 的商品列表
+     */
+    private List<ProductMatch> matchProducts(List<String> retrieved, List<String> prior, ShoppingRequirement requirement) {
+        List<String> candidateIds = withPriorCandidates(retrieved, prior);
+        List<ProductMatch> matches = productFacts.match(candidateIds, requirement);
+        if (!matches.isEmpty() || !ProductFactService.isClothingAlias(requirement.category())) {
+            return matches;
+        }
+        // 标题只写「毛衣」的商品可以由女装等目录分类补入。同一件商品若已经核对过，跳过重复检查。
+        List<String> additional = productFacts.clothingCandidateIds(requirement.category()).stream()
+                .filter(id -> !candidateIds.contains(id)).toList();
+        // 目录补入的商品同样通过发布状态校验，然后用 MySQL 的当前数据逐条核对 SKU。
+        return productFacts.match(ragDataTask.publishedProductReferences(additional), requirement);
     }
 
     /**
@@ -300,7 +324,7 @@ public class ChatComponent {
      * @param matches 匹配结果
      * @param requirement 购物要求
      * @param followUp 当前导购请求的会话上下文
-     * @param searchQuery 召回使用的问句，已按需要清理库存限定词
+     * @param searchQuery 召回使用的问句，已按需要清理库存限定词和服装尺码
      * @param keyword 意图模型提供的辅助关键词，可能仍包含库存词或为空
      * @return 商品回答
      */
@@ -321,9 +345,10 @@ public class ChatComponent {
                     .map(ProductMatch::card).toList();
             return Mono.just(productAnswer(orderedCards(supported, requirement)));
         }
-        // 如果有确切型号或有确切的价格、库存或具体规格条件且有品类但无用途和偏好
+        // 已确定目标或本轮只改预算时，可以直接使用校验结果。
+        // 仅指定「衣服」时，目录分类已能判断归属。缺少用途或偏好时可直接使用合格卡片。
         if (requirement.hasExactTarget() || followUp.kind() == ShoppingFollowUp.Kind.PRICE_CHANGE
-                || (requirement.hasSkuConstraints() && requirement.category() != null
+                || ((requirement.hasSkuConstraints() || ProductFactService.isClothingAlias(requirement.category())) && requirement.category() != null
                 && requirement.purpose() == null && requirement.preferences().isEmpty())) {
             return Mono.just(productAnswer(orderedCards(eligible, requirement)));
         }

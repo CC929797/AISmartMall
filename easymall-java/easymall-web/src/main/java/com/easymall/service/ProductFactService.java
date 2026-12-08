@@ -12,6 +12,7 @@ import com.easymall.entity.po.SysCategory;
 import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.entity.query.ProductPropertyValueQuery;
 import com.easymall.entity.query.ProductSkuQuery;
+import com.easymall.entity.query.SimplePage;
 import com.easymall.entity.query.SysCategoryQuery;
 import com.easymall.mappers.ProductPropertyValueMapper;
 import org.springframework.stereotype.Service;
@@ -22,6 +23,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -44,6 +46,10 @@ import static com.easymall.component.shopping.RequirementExtractor.normalizedPro
 @Service
 public class ProductFactService {
     private static final List<String> LAPTOP_NAMES = List.of("笔记本电脑", "笔记本", "laptop");
+    // 「服装鞋帽」还包括鞋靴箱包。「衣服」「服装」仅映射到下面这些服装分类名称。
+    private static final List<String> CLOTHING_CATEGORY_NAMES = List.of("女装", "男装", "童装");
+    // 每个分类限量读取候选，避免向量结果为空时遍历整个商品目录。
+    private static final int CATALOG_CANDIDATES_PER_CATEGORY = 10;
 
     private final ProductInfoService productInfoService;
     private final ProductSkuService productSkuService;
@@ -108,16 +114,53 @@ public class ProductFactService {
     }
 
     /**
-     * 将品类名称转换成目录中的分类 ID。查询使用平铺结果，便于匹配商品的一级或二级分类。
+     * 判断已提取的品类是否需要映射到多项商城服装分类。
+     *
+     * @param category 购物需求中的品类词，可为空
+     * @return 品类词为「衣服」或「服装」时返回 true
+     */
+    public static boolean isClothingAlias(String category) {
+        return "衣服".equals(category) || "服装".equals(category);
+    }
+
+    /**
+     * 当宽泛服装问句缺少合格候选时，从目录限量补充在售商品。
+     * 按具体分类 ID 查询，因此商品标题只写「毛衣」也可以进入候选。
+     *
+     * @param category 用于解析商城分类的品类词
+     * @return 去重后的商品 ID。调用方再确认发布状态并逐条校验 SKU
+     */
+    @Transactional(readOnly = true)
+    public List<String> clothingCandidateIds(String category) {
+        return catalogCategories(category).stream().flatMap(categoryId -> {
+            ProductInfoQuery query = new ProductInfoQuery();
+            query.setCategoryId(categoryId);
+            query.setStatus(ProductStatusEnum.ON_SALE.getStatus());
+            // 用固定顺序读取每个分类的首批候选。具体推荐结果由后续的 SKU 校验和排序决定。
+            query.setOrderBy("p.product_id asc");
+            query.setSimplePage(new SimplePage(0, CATALOG_CANDIDATES_PER_CATEGORY));
+            return productInfoService.findListByParam(query).stream().map(ProductInfo::getProductId);
+        }).distinct().toList();
+    }
+
+    /**
+     * 将品类词转换成数据库里的分类 ID。「衣服」按女装、男装、童装分别查找，
+     * 其他品类按原分类名称查询。保留平铺结果和查找顺序，方便后续逐个分类补充候选。
+     *
+     * @param category 需求中识别出的品类，可为空
+     * @return 找到的分类 ID，未指定品类或未命中分类时返回空集合
      */
     private Set<String> catalogCategories(String category) {
         if (category == null) {
             return Set.of();
         }
-        var query = new SysCategoryQuery();
-        query.setCategoryName(category);
-        query.setConvert2Tree(false);
-        return sysCategoryService.findListByParam(query).stream().map(SysCategory::getCategoryId).collect(Collectors.toSet());
+        List<String> names = isClothingAlias(category) ? CLOTHING_CATEGORY_NAMES : List.of(category);
+        return names.stream().flatMap(name -> {
+            var query = new SysCategoryQuery();
+            query.setCategoryName(name);
+            query.setConvert2Tree(false);
+            return sysCategoryService.findListByParam(query).stream().map(SysCategory::getCategoryId);
+        }).collect(Collectors.toCollection(LinkedHashSet::new));
     }
 
     /**
@@ -133,8 +176,9 @@ public class ProductFactService {
     }
 
     /**
-     * 检查商品是否属于指定的品类。如果品类 ID 为空，则检查商品标题是否包含品类名称。
-     * 例如用户说「笔记本」，而商品标题包含「笔记本电脑」，则匹配成功。
+     * 检查候选商品是否属于指定品类。解析到分类 ID 时，对照商品的直接分类和父分类。
+     * 「衣服」「服装」依赖目录分类。其他品类未解析到分类 ID 时，可回退到商品标题，
+     * 例如没有名为「毛衣」的分类时，标题中的「毛衣」仍可提供匹配依据。
      */
     private static boolean matchesCategory(ProductInfo product, String category, String name, Set<String> categoryIds) {
         if (category == null) {
@@ -142,6 +186,9 @@ public class ProductFactService {
         }
         if (!categoryIds.isEmpty()) {
             return categoryIds.contains(product.getCategoryId()) || categoryIds.contains(product.getpCategoryId());
+        }
+        if (isClothingAlias(category)) {
+            return false;
         }
         // 用户说的品类可能比商城分类细，例如「笔记本」归在「电脑办公」。此时用商品标题匹配。
         return LAPTOP_NAMES.contains(category) ? LAPTOP_NAMES.stream().anyMatch(name::contains) : name.contains(category);
@@ -220,8 +267,9 @@ public class ProductFactService {
                 && !matchesAttribute(specs, "品牌", requirement.brand())) {
             return null;
         }
-        // 检查属性
-        if (requirement.attribute() != null && !matchesAttribute(specs, requirement.attribute().property(), requirement.attribute().value())) {
+        // specs 来自当前 SKU 关联的属性值 ID。每条需求都要在这份规格中找到同名且同值的一项。
+        // 例如商品同时有绿色 2XL 和红色 XL，两条规格都不能满足「绿色 XL」。
+        if (!requirement.attributes().stream().allMatch(attribute -> matchesAttribute(specs, attribute.property(), attribute.value()))) {
             return null;
         }
         // 检查规格
@@ -242,7 +290,7 @@ public class ProductFactService {
         if (requirement.inStock()) {
             reasons.add("所选规格有货");
         }
-        if (!requirement.measurements().isEmpty() || requirement.attribute() != null) {
+        if (!requirement.measurements().isEmpty() || !requirement.attributes().isEmpty()) {
             reasons.add("符合指定规格");
         }
         String description = normalized(product.getProductDesc());

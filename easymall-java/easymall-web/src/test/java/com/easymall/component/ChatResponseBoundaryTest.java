@@ -11,6 +11,7 @@ import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.po.ProductPropertyValue;
 import com.easymall.entity.po.ProductSku;
+import com.easymall.entity.po.SysCategory;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.entity.query.ProductPropertyValueQuery;
@@ -172,6 +173,121 @@ class ChatResponseBoundaryTest {
         ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
         verify(request).user(prompt.capture());
         assertThat(prompt.getValue()).contains("只找牛肉，不需要替代款", "检索关键词：牛肉").doesNotContain("有货的牛肉");
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "帮我找绿色的XL码的衣服|GREENXL",
+            "帮我找绿色的XXL码的服装|GREEN2XL",
+            "帮我找绿色的2XL毛衣|GREEN2XL",
+            "帮我找绿色的Xl的毛衣|GREENXL",
+            "帮我找XL码的衣服|GREENXL"
+    }, delimiter = '|')
+    void clothingSizeAndColorAreMatchedOnOneSku(String question, String expectedSku) {
+        message.setUserMessage(question);
+        // 模拟模型把尺码误填成型号和尺寸，颜色仍由代码从原话补足。
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"model\":\"XL码\",\"property\":\"尺寸\",\"value\":\"XL码\"}}");
+        retrieved("SWEATER", "BOOT");
+        mockClothingCategories();
+        ProductInfo sweater = catalogProduct("SWEATER", "女大童加绒加厚毛衣", "WOMEN");
+        ProductInfo boot = catalogProduct("BOOT", "绿色高筒靴", "SHOES");
+        when(products.findListByParam(any())).thenReturn(List.of(sweater, boot));
+        // 放入绿色 2XL、红色 XL 和同为服装鞋帽的靴子，分别验证尺码、颜色和分类边界。
+        when(skus.findListByParam(any())).thenReturn(List.of(
+                clothingSku("SWEATER", "GREEN2XL", "GREEN", "2XL", "39.90"),
+                clothingSku("SWEATER", "GREENXL", "GREEN", "XL", "39.90"),
+                clothingSku("SWEATER", "REDXL", "RED", "XL", "29.90"),
+                clothingSku("BOOT", "BOOTXL", "GREEN", "XL", "29.90")));
+        when(properties.selectList(any())).thenReturn(List.of(
+                catalogProperty("SWEATER", "GREEN", "颜色", "绿色"), catalogProperty("SWEATER", "RED", "颜色", "红色"),
+                catalogProperty("SWEATER", "XL", "尺码", "XL"), catalogProperty("SWEATER", "2XL", "尺码", "2XL"),
+                catalogProperty("BOOT", "GREEN", "颜色", "绿色"), catalogProperty("BOOT", "XL", "尺码", "XL")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"SWEATER\"]");
+        assertThat(answer.text()).contains("\"propertyValueIdHash\":\"" + expectedSku + "\"", "\"price\":39.90");
+        // 向量召回只看到商品相关文本，尺码是否满足由返回卡片里的实际 SKU 验证。
+        verify(vectors).similaritySearch(argThat((SearchRequest query) -> !query.getQuery().toLowerCase(java.util.Locale.ROOT).contains("xl")));
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"帮我找衣服", "帮我找绿色的XL码的衣服"})
+    void broadClothingNameCanRecallPublishedProductsByCatalogWithoutMatchingTheTitle(String question) {
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        // 模拟向量召回为空。标题只含「毛衣」，目录需要按「女装」提供候选。
+        retrieved();
+        mockClothingCategories();
+        ProductInfo sweater = catalogProduct("SWEATER", "女大童加绒加厚毛衣", "WOMEN");
+        ProductInfo oldProduct = catalogProduct("PENDING", "未发布毛衣", "WOMEN");
+        when(products.findListByParam(any())).thenAnswer(invocation -> {
+            ProductInfoQuery query = invocation.getArgument(0);
+            if ("WOMEN".equals(query.getCategoryId())) {
+                return List.of(sweater, oldProduct);
+            }
+            return List.of("SWEATER").equals(query.getProductIdList()) ? List.of(sweater) : List.of();
+        });
+        // 目录查出了两件商品，其中只有已发布的一件可以继续查规格。
+        when(rag.publishedProductReferences(List.of("SWEATER", "PENDING"))).thenReturn(List.of("SWEATER"));
+        when(skus.findListByParam(any())).thenReturn(List.of(clothingSku("SWEATER", "GREENXL", "GREEN", "XL", "39.90")));
+        when(properties.selectList(any())).thenReturn(List.of(
+                catalogProperty("SWEATER", "GREEN", "颜色", "绿色"), catalogProperty("SWEATER", "XL", "尺码", "XL")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"SWEATER\"]");
+        assertThat(answer.text()).contains("GREENXL");
+        verify(call).content();
+    }
+
+    @Test
+    void colorFromOneVariantCannotBeCombinedWithSizeFromAnother() {
+        message.setUserMessage("帮我找绿色的XL码的毛衣");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        retrieved("SWEATER");
+        when(products.findListByParam(any())).thenReturn(List.of(catalogProduct("SWEATER", "女大童加绒加厚毛衣", "WOMEN")));
+        // 同一商品虽然同时有绿色和 XL，但分别属于不同 SKU，所以预期返回空结果。
+        when(skus.findListByParam(any())).thenReturn(List.of(
+                clothingSku("SWEATER", "GREEN2XL", "GREEN", "2XL", "39.90"),
+                clothingSku("SWEATER", "REDXL", "RED", "XL", "39.90")));
+        when(properties.selectList(any())).thenReturn(List.of(
+                catalogProperty("SWEATER", "GREEN", "颜色", "绿色"), catalogProperty("SWEATER", "RED", "颜色", "红色"),
+                catalogProperty("SWEATER", "XL", "尺码", "XL"), catalogProperty("SWEATER", "2XL", "尺码", "2XL")));
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text()).isEqualTo("[]");
+    }
+
+    private void mockClothingCategories() {
+        when(categories.findListByParam(any())).thenAnswer(invocation -> {
+            SysCategoryQuery query = invocation.getArgument(0);
+            if (!"女装".equals(query.getCategoryName())) {
+                return List.of();
+            }
+            SysCategory women = new SysCategory();
+            women.setCategoryId("WOMEN");
+            return List.of(women);
+        });
+    }
+
+    private static ProductInfo catalogProduct(String id, String name, String categoryId) {
+        ProductInfo item = product(id, name, "");
+        item.setCategoryId(categoryId);
+        item.setpCategoryId("APPAREL");
+        return item;
+    }
+
+    private static ProductSku clothingSku(String product, String hash, String colorId, String sizeId, String price) {
+        ProductSku variant = sku(product, hash, price, 200);
+        variant.setPropertyValueIds(colorId + "-" + sizeId);
+        return variant;
+    }
+
+    private static ProductPropertyValue catalogProperty(String product, String id, String name, String value) {
+        ProductPropertyValue property = specification(product, id, name, value);
+        property.setPropertyValueId(id);
+        return property;
     }
 
     @Test

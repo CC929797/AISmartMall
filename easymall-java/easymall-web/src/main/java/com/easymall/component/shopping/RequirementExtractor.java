@@ -8,10 +8,13 @@ import com.easymall.component.shopping.ShoppingRequirement.Measurement;
 import java.math.BigDecimal;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * 从本轮用户输入提取结构化的导购需求。预算、库存和数值规格由代码按规则解析。
@@ -53,11 +56,23 @@ public final class RequirementExtractor {
     private static final Pattern BEFORE_QUANTITY = Pattern.compile("(" + BEFORE + ")\\s*$");
     private static final Pattern AFTER_QUANTITY = Pattern.compile("^\\s*(" + AFTER + ")");
     private static final Pattern EXPLICIT_SHOE_SIZE = Pattern.compile("(?:鞋码|尺码)\\s*(?:为|是)?\\s*[:：]?\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*码");
-    private static final Pattern SHOE_SIZE_VALUE = Pattern.compile("(\\d{1,3}(?:\\.\\d+)?)\\s*码");
+    // 字母尺码支持 S、M、L、XL，也支持 XXL、2XL 等加大码写法。
+    private static final String LETTER_SIZE = "(?:x{0,3}s|m|l|[2-9]xl|x{1,8}l)";
+    // 前后边界排除英文字母、数字和连字符，避免从 2XL、XXL 或其他型号中截取出 XL。
+    private static final String LETTER_SIZE_TOKEN = "(?<![a-z0-9-])(" + LETTER_SIZE + ")(?![a-z0-9-])";
+    private static final String SIZE_LABEL = "(?:服装|衣服)?(?:尺码|码数)\\s*(?:为|是)?\\s*[:：]?\\s*";
+    // 品类尚不明确时，需要有「尺码 XL」或「XL 码」这样的提示，才能把字母当成尺码。
+    private static final Pattern EXPLICIT_LETTER_SIZE = Pattern.compile(SIZE_LABEL + LETTER_SIZE_TOKEN + "|" + LETTER_SIZE_TOKEN + "\\s*码");
+    // 已识别为服装时，可以直接读出「XL 的毛衣」中的 XL。清理检索词时也用此规则去掉跟随的「码」和「的」。
+    private static final Pattern CLOTHING_LETTER_SIZE = Pattern.compile("(?:" + SIZE_LABEL + ")?" + LETTER_SIZE_TOKEN + "\\s*码?\\s*的?", Pattern.CASE_INSENSITIVE);
+    // 用于统一一个完整的尺码属性值，例如目录里的「41」与用户说的「41 码」。
+    private static final Pattern SIZE_VALUE = Pattern.compile("(\\d{1,3}(?:\\.\\d+)?|" + LETTER_SIZE + ")\\s*码?");
     private static final Pattern SHOPPING_VERB = Pattern.compile("^(?:请)?(?:帮我)?(?:我)?(?:只找|想买|想找|要买|找|买|推荐)");
     private static final Pattern NON_SHOPPING_SUBJECT = Pattern.compile("订单|退款|售后|取消|物流|快递|发票");
     private static final Pattern OPTIONAL_OR_EXCLUDED_COLOR = Pattern.compile("最好|优先|不要|不想要|不需要|除了|排除|或者|或");
     private static final String COLOR = "((?:深|浅)?(?:红|白|黑|蓝|绿|灰|紫|黄|米|棕|橙|粉|银|金)色)";
+    // 这些词用于识别服装语境。「毛衣」等具体品类排在「衣服」等宽泛词前，分类 ID 稍后从商城目录查询。
+    private static final List<String> CLOTHING_TYPES = List.of("服装鞋帽", "毛衣", "针织衫", "卫衣", "衬衫", "上衣", "外套", "裤子", "裙子", "女装", "男装", "童装", "衣服", "服装");
     private static final List<String> TYPES = List.of("笔记本电脑", "笔记本", "鼠标", "手机", "耳机", "鱼竿", "自行车", "运动鞋");
     private static final List<String> FEATURES = List.of("无线", "静音", "低噪", "轻便", "轻薄", "便携");
     // 对应 product_property_value 的属性名和属性值字段长度。
@@ -97,10 +112,15 @@ public final class RequirementExtractor {
                 }
             }
         }
+        // 先从原话提取尺码。即使模型只返回了「颜色=绿色」，也能保留用户另行指定的 XL。
+        String size = requestedSize(text, category);
         // 提取型号
         String model = explicit(proposed == null ? null : proposed.model(), text);
-        // 模型可能把预算或容量错填为型号。清除这类值，再尝试从原话识别 Dev14 等字母数字型号。
-        if (model == null || !measurements(model, null).isEmpty() || model.matches("[0-9.,]+") && !text.contains("型号")) {
+        // 如果尺码为null，则将modelSize设为空字符串，反之则将model设为空字符串
+        String modelSize = size == null ? "" : normalizedAttributeValue("尺码", model);
+        // 模型可能把预算、容量或 XL 等尺码填成型号。排除这些值后再识别 Dev14 等真实型号。
+        if (model == null || !measurements(model, null).isEmpty() || model.matches("[0-9.,]+") && !text.contains("型号")
+                || size != null && (size.equals(modelSize) || modelSize.matches(LETTER_SIZE))) {
             model = null;
             Matcher modelToken = MODEL_TOKEN.matcher(text);
             if (modelToken.find()) {
@@ -123,69 +143,104 @@ public final class RequirementExtractor {
         if (clarification == null && refersToSameProduct(text) && referencedProduct == null) {
             clarification = PRODUCT_TARGET_QUESTION;
         }
-        Attribute attribute = null;
+        // 按规范化后的属性名去重。「尺码=XL」和「颜色=绿色」分别占一项。
+        // 原话解析出的尺码先入表，后续模型字段只补充尚未收集的属性。
+        Map<String, Attribute> attributes = new LinkedHashMap<>();
         boolean incompleteAttribute = false;
-        // 「尺码为 41 码」已经明确指明了属性，即使模型漏填也能核对目录里的尺码。
-        Matcher shoeSize = EXPLICIT_SHOE_SIZE.matcher(text);
-        if ("运动鞋".equals(category) && shoeSize.find()) {
-            attribute = new Attribute("尺码", shoeSize.group(1));
+        if (size != null) {
+            attributes.put("尺码", new Attribute("尺码", size));
         }
         if (proposed != null) {
             String value = explicit(proposed.value(), text, PROPERTY_VALUE_LIMIT);
             // 「三刀头」可由模型归到「刀头数量」。属性名须在后续 SKU 回查中找到实际属性。
             String property = normalizedPropertyName(proposed.property());
+            // 已识别出尺码且模型属性值也符合尺码写法时，将「尺寸=XL 码」归为「尺码」。
+            // 这样能复用已按原话保存的尺码。像「尺寸=270 厘米」仍按长度规则处理。
+            if (size != null && List.of("尺寸", "大小", "规格").contains(property) && SIZE_VALUE.matcher(normalized(value)).matches()) {
+                property = "尺码";
+            }
             // 如果模型返回「库存状态=有货」，已有 inStock 承接这项要求，实际库存稍后由 ProductFactService 核对。
             // 跳过这类 Attribute 可以避免再去 SKU 的规格表里找一条「库存状态=有货」。
             boolean inventoryAlreadyChecked = inStock && isStockQualifier(value)
                     && List.of("库存", "库存状态", "是否有货", "有货").contains(property);
-
-            if (attribute == null && !inventoryAlreadyChecked && !usesMeasurementRule(property, measurements)) {
+            // 如果属性尚未添加且未检查库存且不使用测量规则，则添加属性
+            if (!attributes.containsKey(property) && !inventoryAlreadyChecked && !usesMeasurementRule(property, measurements)) {
                 // 如果属性名和属性值都存在且符合长度限制，则创建属性对象
                 if (!property.isEmpty() && property.length() <= PROPERTY_NAME_LIMIT && value != null) {
-                    attribute = new Attribute(property, normalizedAttributeValue(property, value));
+                    attributes.put(property, new Attribute(property, normalizedAttributeValue(property, value)));
                 } else {
                     incompleteAttribute = value != null || explicit(proposed.property(), text) != null;
                 }
             }
         }
-        // 尝试从用户原话中提取颜色
-        if (attribute == null && clarification == null && category != null && !OPTIONAL_OR_EXCLUDED_COLOR.matcher(text).find()) {
-            Matcher color = Pattern.compile(COLOR + "\\s*的?\\s*" + Pattern.quote(category)).matcher(text);
+        // 普通品类缺少属性时，尝试从紧邻品类的颜色词补出颜色。服装允许颜色和品类之间还有尺码等词。
+        // 对「绿色的 XL 码的衣服」，即使已提取 XL，也继续检查有无颜色条件。有明确的颜色属性时沿用该属性。
+        boolean clothing = category != null && CLOTHING_TYPES.contains(category);
+        // 如果没有属性且是普通品类或服装，则尝试从原话中提取颜色
+        boolean needsColor = attributes.isEmpty() || clothing && attributes.keySet().stream().noneMatch(property -> property.contains("颜色"));
+        if (needsColor && clarification == null && category != null && !OPTIONAL_OR_EXCLUDED_COLOR.matcher(text).find()) {
+            String colorPattern = clothing ? COLOR : COLOR + "\\s*的?\\s*" + Pattern.quote(category);
+            Matcher color = Pattern.compile(colorPattern).matcher(text);
             if (color.find()) {
-                attribute = new Attribute("颜色", color.group(1));
+                attributes.put("颜色", new Attribute("颜色", color.group(1)));
             }
         }
-        if (clarification == null && attribute == null && incompleteAttribute) {
+        if (clarification == null && attributes.isEmpty() && incompleteAttribute) {
             clarification = "请补充规格名称和具体要求，例如「颜色为银色」。";
         }
-        // 模型偶尔会把可解析的条件误报为不支持。保留已从用户原话确认的条件。
+        // 模型可能把 XL 码误报为不支持。如果该值经过规范化已匹配任一属性，继续按已识别的条件查询。
         String unsupported = explicit(proposed == null ? null : proposed.unsupportedSpec(), text);
         if (clarification == null && unsupported != null
-                && (attribute == null || !normalizedAttributeValue(attribute.property(), unsupported).equals(attribute.value()))
+                && attributes.values().stream().noneMatch(attribute -> normalizedAttributeValue(attribute.property(), unsupported).equals(attribute.value()))
                 && !recognizedCondition(unsupported)) {
             clarification = "当前无法按这个规格确认商品。你可以补充型号，或改用商城已有的规格条件。";
         }
 
         return new ShoppingRequirement(price.min, price.max, inStock, category,
                 explicit(proposed == null ? null : proposed.brand(), text), model, referencedProduct,
-                measurements, attribute, purpose, preferences(text, proposed),
+                measurements, List.copyOf(attributes.values()), purpose, preferences(text, proposed),
                 text.matches(".*(?:越便宜越好|价格从低到高|优先便宜|更便宜|再便宜).*"), clarification);
     }
 
     /**
      * 生成向量召回和相关性筛选使用的问句。「帮我找有货的牛肉」会变成「帮我找牛肉」，
-     * 已经提取的库存要求仍保存在购物需求里，后续按 MySQL 的 SKU 库存校验。
+     * 服装问句中的字母尺码也可清理。已提取的库存和尺码保留在购物需求里，由 MySQL 的 SKU 数据校验。
      *
      * @param question 本轮用于导购的问句，可能已补入会话上下文
-     * @param inStock 从原话中识别出的库存硬条件
-     * @return 清理后的检索问句。库存没有被设为硬条件或清理后无词可用时，返回原问句
+     * @param requirement 从原话提取的硬条件
+     * @return 清理后的检索问句。清理后无词可用时，返回原问句
      */
-    public static String productSearchQuery(String question, boolean inStock) {
-        if (!inStock) {
-            return question;
+    public static String productSearchQuery(String question, ShoppingRequirement requirement) {
+        String searchQuery = requirement.inStock() ? withoutStockQualifier(question) : question;
+        // 确认购物需求里已保存字母尺码后，才从召回文本中删去这段词。
+        // 「绿色的 XL 码的衣服」会用「绿色的 衣服」召回，原来的 XL 仍交给事实服务检查。
+        if (requirement.category() != null && CLOTHING_TYPES.contains(requirement.category())
+                && requirement.attributes().stream().anyMatch(attribute -> "尺码".equals(attribute.property()) && attribute.value().matches(LETTER_SIZE))) {
+            searchQuery = CLOTHING_LETTER_SIZE.matcher(searchQuery).replaceAll("").strip();
         }
-        String searchQuery = withoutStockQualifier(question);
         return searchQuery.isEmpty() ? question : searchQuery;
+    }
+
+    /**
+     * 从规范化后的问句识别尺码。运动鞋继续支持「尺码为 41 码」的数字写法。
+     * 服装语境允许「XL 毛衣」或「XL 的毛衣」等省略写法，其他品类要求有明确的尺码提示。
+     *
+     * @param text 已统一大小写和全半角的用户问句
+     * @param category 当前提取出的品类，未识别时可为空
+     * @return 供 SKU 校验使用的尺码值，规则未命中时返回 null
+     */
+    private static String requestedSize(String text, String category) {
+        Matcher shoeSize = EXPLICIT_SHOE_SIZE.matcher(text);
+        if ("运动鞋".equals(category) && shoeSize.find()) {
+            return shoeSize.group(1);
+        }
+        Pattern sizePattern = category != null && CLOTHING_TYPES.contains(category) ? CLOTHING_LETTER_SIZE : EXPLICIT_LETTER_SIZE;
+        Matcher size = sizePattern.matcher(text);
+        if (!size.find()) {
+            return null;
+        }
+        // 明确尺码规则有两种写法。「尺码 XL」取第一个分组，「XL 码」取第二个分组。
+        return normalizedAttributeValue("尺码", size.group(1) == null ? size.group(2) : size.group(1));
     }
 
     /**
@@ -230,17 +285,19 @@ public final class RequirementExtractor {
     public static boolean isExplicitProductSearch(String input) {
         String text = normalized(input);
         return SHOPPING_VERB.matcher(text).find() && !NON_SHOPPING_SUBJECT.matcher(text).find()
-                && TYPES.stream().anyMatch(text::contains);
+                && knownCategory(text) != null;
     }
 
     /**
-     * 从商品名中提取已知品类。
-     * @param input 输入文本
-     * @return 已知品类，或 null
+     * 从用户文本中查找本地规则认识的商品品类，供条件提取、意图异常兜底和会话追问使用。
+     * 实际匹配按词表顺序返回首个命中项。例如同时出现「毛衣」和「衣服」时优先保留「毛衣」。
+     *
+     * @param input 本轮问句或上一轮的购物问句
+     * @return 命中的品类词，没有命中时返回 null
      */
     static String knownCategory(String input) {
         String text = normalized(input);
-        return TYPES.stream().filter(text::contains).findFirst().orElse(null);
+        return Stream.concat(TYPES.stream(), CLOTHING_TYPES.stream()).filter(text::contains).findFirst().orElse(null);
     }
 
     /**
@@ -289,7 +346,7 @@ public final class RequirementExtractor {
         if (named.matches()) {
             return named.group(1).strip();
         }
-        return TYPES.contains(text) || MODEL_TOKEN.matcher(text).matches() ? text : null;
+        return TYPES.contains(text) || CLOTHING_TYPES.contains(text) || MODEL_TOKEN.matcher(text).matches() ? text : null;
     }
 
     /**
@@ -519,24 +576,35 @@ public final class RequirementExtractor {
     }
 
     /**
-     * 将常见的颜色和鞋码叫法映射到商城属性名。
+     * 统一用户需求与目录规格里的属性名称。例如「颜色分类」归为「颜色」，「服装尺码」归为「尺码」。
+     * 自定义属性名保持规范化后的写法，便于按照同名的 SKU 属性核对。
      */
     public static String normalizedPropertyName(String text) {
         String name = normalized(text);
         return switch (name) {
             case "颜色分类" -> "颜色";
-            case "鞋码" -> "尺码";
+            case "鞋码", "服装尺码", "衣服尺码", "码数" -> "尺码";
             default -> name;
         };
     }
 
-    /** 统一尺码的目录写法，例如「41 码」与「41」使用同一个值。 */
+    /**
+     * 将用户填写的属性值和数据库记录转换成可比较的写法。
+     * 尺码去掉末尾的「码」，并统一加大码写法。例如「XL 码」与「xl」相同，「XXL」与「2XL」相同。
+     * 「XL」与「2XL」会保留为两个不同的值，卡片仍展示目录里的原始规格。
+     *
+     * @param property 规范化后的属性名
+     * @param text 用户原话中的属性值或数据库里的规格值
+     * @return 用于精确匹配的属性值
+     */
     public static String normalizedAttributeValue(String property, String text) {
         String value = normalized(text);
         if ("尺码".equals(property)) {
-            Matcher matcher = SHOE_SIZE_VALUE.matcher(value);
+            Matcher matcher = SIZE_VALUE.matcher(value);
             if (matcher.matches()) {
-                return matcher.group(1);
+                String size = matcher.group(1);
+                // 连续的 x 个数就是加大码倍数，减去末尾一个 l 即可得到该数值。例如 xxxl 归一为 3xl。
+                return size.matches("x{2,8}l") ? (size.length() - 1) + "xl" : size;
             }
         }
         return value;

@@ -305,8 +305,11 @@ public class RagDataTask {
     }
 
     /**
-     * 复核当前会话已展示过的商品能否继续引用。商品必须保持已发布状态，实际在售状态及 SKU 由商品事实服务重新查询。
-     * 历史引用已有候选依据，可以直接回查规格。
+     * 复核会话历史或商品目录补充的候选。已有同步记录的商品，当前请求版本必须已经发布。
+     * 没有同步记录的旧商品按兼容配置处理。实际在售状态和 SKU 条件由商品事实服务核对。
+     *
+     * @param productIds 待复核的候选商品 ID
+     * @return 按原顺序保留的可用候选 ID
      */
     public List<String> publishedProductReferences(List<String> productIds) {
         if (productIds.isEmpty()) {

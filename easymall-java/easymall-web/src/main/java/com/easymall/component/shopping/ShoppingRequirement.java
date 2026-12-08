@@ -6,16 +6,18 @@ import java.util.List;
 /**
  * 导购服务用于筛选和排序的本轮需求。硬条件进入商品或 SKU 校验，
  * 用途与偏好用于挑选结果、排序和解释推荐。缺少约束的字段用 {@code null} 或空列表表达。
+ * 例如「找 200 元以内有货的绿色 XL 衣服」，会保存品类、预算、库存要求以及颜色和尺码两条属性。
+ * 每件候选商品都要找到同一条满足全部规格、预算和库存要求的 SKU。
  *
  * @param minPrice SKU 最低价，单位为元，包含该价格。为空时没有下限
  * @param maxPrice SKU 最高价，单位为元，包含该价格。为空时没有上限
  * @param inStock 为 {@code true} 时要求 SKU 库存大于零。为 {@code false} 时用户未要求有货
- * @param category 用户指定的商品品类，可用于匹配商城分类或商品标题
+ * @param category 用户指定的商品品类。「衣服」等口语别名由事实服务解析为对应的商城分类
  * @param brand 用户明确提到的品牌
  * @param model 用户明确提到的型号
  * @param referencedProductId 「还是刚才那款」等问法从同一会话历史定位到的单一商品 ID
  * @param measurements 数值规格约束，例如 32 GB 内存和 1 TB 硬盘。同一 SKU 必须满足列表中的每一项
- * @param attribute 颜色、尺码等按文本匹配的规格条件
+ * @param attributes 颜色、尺码等按名称和值精确核对的规格条件。为空列表时无需核对文本规格
  * @param purpose 用户明确提到的主要用途，例如 Java 开发
  * @param preferences 无线、静音等影响推荐选择的偏好
  * @param preferLowerPrice 为 {@code true} 时按更低的 SKU 价格优先排序
@@ -23,13 +25,14 @@ import java.util.List;
  */
 public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
                                   String category, String brand, String model, String referencedProductId,
-                                  List<Measurement> measurements, Attribute attribute, String purpose, List<String> preferences,
+                                  List<Measurement> measurements, List<Attribute> attributes, String purpose, List<String> preferences,
                                   boolean preferLowerPrice, String clarification) {
     /**
      * 是否含有需要在同一 SKU 上一起核对的价格、库存或具体规格条件。
+     * 多个文本规格中任意一项存在，就需要检查候选的 SKU。品类由商品级校验处理。
      */
     public boolean hasSkuConstraints() {
-        return minPrice != null || maxPrice != null || inStock || !measurements.isEmpty() || attribute != null;
+        return minPrice != null || maxPrice != null || inStock || !measurements.isEmpty() || !attributes.isEmpty();
     }
 
     /**
@@ -98,7 +101,10 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
     public record Measurement(Dimension dimension, BigDecimal value, Comparison comparison) {}
 
     /**
-     * 需要精确匹配的文字规格，例如属性名为「颜色」、属性值为「白色」。
+     * 一条需要在 SKU 上核对的规格。「绿色 XL」会保存为「颜色=绿色」和「尺码=xl」两条记录。
+     *
+     * @param property 规范化后的属性名，例如「服装尺码」归并为「尺码」
+     * @param value 规范化后的属性值，例如「XL 码」统一为「xl」
      */
     public record Attribute(String property, String value) {}
 }
