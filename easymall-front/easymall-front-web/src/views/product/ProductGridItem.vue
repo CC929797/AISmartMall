@@ -3,7 +3,8 @@
     <Cover :source="data.cover?.split(',')[0]" fit="cover" :scale="1" class="cover"></Cover>
     <div class="product-name">{{ data.productName }}</div>
     <div class="price-panel">
-      <Price :price="isRecommendation ? data.price : data.minPrice" :size="16"></Price>
+      <Price v-if="displayPrice != null" :price="displayPrice" :size="16"></Price>
+      <div v-else class="total-sale">价格未提供</div>
       <div v-if="isRecommendation" class="total-sale">{{ stockLabel }}</div>
       <div v-else class="total-sale">{{ data.totalSale || 0 }}人购买</div>
     </div>
@@ -31,6 +32,7 @@ const props = defineProps({
 })
 
 const isRecommendation = computed(() => props.partType === 'recommendation' && Boolean(props.data.propertyValueIdHash))
+const displayPrice = computed(() => isRecommendation.value ? props.data.price ?? props.data.minPrice : props.data.minPrice)
 const stockLabel = computed(() => props.data.stock == null ? '库存未提供' : props.data.stock > 0 ? '有货' : '缺货')
 const specifications = computed(() => (props.data.specifications || [])
   .map(({ name, value }) => name && name !== '规格' ? `${name} ${value}` : value)

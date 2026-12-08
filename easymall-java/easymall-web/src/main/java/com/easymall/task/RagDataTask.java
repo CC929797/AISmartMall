@@ -300,9 +300,27 @@ public class RagDataTask {
             // 有状态行时，文档版本、请求版本、已发布版本必须三者相等。
             // 例如请求版本为 3、已发布版本为 2 时，旧版已失效，新版尚未发布，两版都被过滤。
             return state == null ? allowLegacyDocuments && version == null
-                    : version instanceof Number number && number.longValue() == state.requestedVersion()
-                    && state.publishedVersion() == state.requestedVersion();
+                    : version instanceof Number number && number.longValue() == state.requestedVersion() && isPublished(state);
         }).toList();
+    }
+
+    /**
+     * 复核当前会话已展示过的商品能否继续引用。商品必须保持已发布状态，实际在售状态及 SKU 由商品事实服务重新查询。
+     * 历史引用已有候选依据，可以直接回查规格。
+     */
+    public List<String> publishedProductReferences(List<String> productIds) {
+        if (productIds.isEmpty()) {
+            return List.of();
+        }
+        Map<String, SearchSyncState> states = searchSyncService.states(SearchSyncService.PRODUCT_VECTOR, productIds);
+        return productIds.stream().filter(id -> {
+            SearchSyncState state = states.get(id);
+            return state == null ? allowLegacyDocuments : isPublished(state);
+        }).toList();
+    }
+
+    private static boolean isPublished(SearchSyncState state) {
+        return state.publishedVersion() > 0 && state.publishedVersion() == state.requestedVersion();
     }
 
     /**

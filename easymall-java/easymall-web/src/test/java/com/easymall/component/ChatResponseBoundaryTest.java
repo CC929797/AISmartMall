@@ -1,6 +1,7 @@
 package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
@@ -36,6 +37,7 @@ import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.document.Document;
+import org.springframework.ai.vectorstore.SearchRequest;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.test.util.ReflectionTestUtils;
 import reactor.core.publisher.Flux;
@@ -123,6 +125,55 @@ class ChatResponseBoundaryTest {
         verifyNoInteractions(products);
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void stockRequirementKeepsProductRecallAndUsesActualSkuAvailability(boolean inStock) {
+        message.setUserMessage("帮我找有货的牛肉");
+        // 模拟模型把同一条库存要求分别塞进品类、用途和规格，验证这些字段不会误筛掉正确商品。
+        when(call.content()).thenReturn("""
+                {"intent":"PRODUCT_SEARCH","data":"牛肉","shopping":{
+                    "category":"有货的牛肉","purpose":"有货","property":"库存状态","value":"有货"}}
+                """);
+        var document = new Document("正宗风干牛肉干", Map.of("productId", "BEEF"));
+        // 两个用例用同一句检索词命中同一件商品，只有 SKU 的实际库存不同。
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenAnswer(invocation -> {
+            SearchRequest query = invocation.getArgument(0);
+            return "帮我找牛肉".equals(query.getQuery()) ? List.of(document) : List.of();
+        });
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT))).thenAnswer(invocation -> invocation.getArgument(0));
+        when(products.findListByParam(any())).thenReturn(List.of(product("BEEF", "正宗风干牛肉干", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("BEEF", "JERKY", "35.90", inStock ? 21 : 0)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        verify(skus).findListByParam(argThat(query -> query.getProductIdList().equals(List.of("BEEF"))));
+        verify(call).content();
+        if (inStock) {
+            assertThat(answer.bizData()).isEqualTo("[\"BEEF\"]");
+            assertThat(answer.text()).contains("\"propertyValueIdHash\":\"JERKY\"", "\"price\":35.90", "所选规格有货");
+        } else {
+            assertThat(answer.text()).isEqualTo("[]");
+        }
+    }
+
+    @Test
+    void productSelectionReceivesOtherRequirementsWithoutRepeatingTheInventoryCheck() {
+        message.setUserMessage("只找有货的牛肉，不需要替代款");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"data\":\"有货的牛肉\"}", "[]");
+        retrieved("BEEF");
+        when(products.findListByParam(any())).thenReturn(List.of(product("BEEF", "正宗风干牛肉干", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("BEEF", "JERKY", "35.90", 21)));
+
+        component.answer(message, execution, ignored -> {}).block();
+
+        // 召回和二次筛选都去掉库存词，同时保留用户写下的「不需要替代款」。
+        verify(vectors).similaritySearch(argThat((SearchRequest query) -> query.getQuery().equals("只找牛肉，不需要替代款")));
+        ArgumentCaptor<String> prompt = ArgumentCaptor.forClass(String.class);
+        verify(request).user(prompt.capture());
+        assertThat(prompt.getValue()).contains("只找牛肉，不需要替代款", "检索关键词：牛肉").doesNotContain("有货的牛肉");
+    }
+
     @Test
     void selectionCanOnlyReturnQualifiedCandidatesWithoutDuplicates() {
         // 模拟模型返回未召回的 ID 和重复 ID，卡片只能包含已校验的候选。
@@ -137,7 +188,7 @@ class ChatResponseBoundaryTest {
         ArgumentCaptor<ProductInfoQuery> query = ArgumentCaptor.forClass(ProductInfoQuery.class);
         verify(products).findListByParam(query.capture());
         assertThat(query.getValue().getProductIdList()).containsExactly("P1");
-        assertThat(answer.text()).contains("\"propertyValueIdHash\":\"SKU1\"", "\"price\":80");
+        assertThat(answer.text()).contains("\"propertyValueIdHash\":\"SKU1\"", "\"price\":80", "\"minPrice\":80");
     }
 
     @Test
@@ -201,6 +252,89 @@ class ChatResponseBoundaryTest {
         assertThat(component.answer(message, execution, ignored -> {}).block().text())
                 .contains("\"propertyValueIdHash\":\"WHITE\"", "无线、静音");
         verify(categories).findListByParam(any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"帮我找尺码为41码的运动鞋", "帮我找41码的运动鞋"})
+    void numericShoeSizeMatchesTheCatalogEvenIfTheModelUsesAnObject(String question) {
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("""
+                {"intent":"PRODUCT_SEARCH","data":{"category":"运动鞋","property":{"name":"鞋码","value":"41码"}}}
+                """);
+        retrieved("SHOE");
+        when(products.findListByParam(any())).thenReturn(List.of(product("SHOE", "运动鞋", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("SHOE", "SIZE40", "150", 4), sku("SHOE", "SIZE41", "151", 4)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("SHOE", "SIZE40", "尺码", "40"),
+                specification("SHOE", "SIZE41", "尺码", "41")));
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text())
+                .contains("SIZE41", "\"price\":151", "\"minPrice\":151").doesNotContain("SIZE40");
+        verify(call).content();
+    }
+
+    @Test
+    void whiteShoeCardCarriesSelectedSkuPriceForBothFrontends() {
+        message.setUserMessage("帮我找白色的运动鞋");
+        when(call.content()).thenReturn("""
+                {"intent":"PRODUCT_SEARCH","shopping":{"category":"运动鞋","property":"颜色","value":"白色"}}
+                """);
+        retrieved("SHOE");
+        when(products.findListByParam(any())).thenReturn(List.of(product("SHOE", "运动鞋", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("SHOE", "BLACK", "100", 4), sku("SHOE", "WHITE", "150", 4)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("SHOE", "BLACK", "颜色", "黑色"),
+                specification("SHOE", "WHITE", "颜色", "白色")));
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text())
+                .contains("WHITE", "\"price\":150", "\"minPrice\":150").doesNotContain("BLACK");
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "[{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"property\":{\"颜色\":\"红色\"}}}]",
+            "{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"unsupportedSpec\":\"红色\"}}",
+            "not json"
+    })
+    void explicitRedLaptopReturnsNormalEmptyResultWhenTheOnlySkuIsBlue(String modelResponse) {
+        message.setUserMessage("我想买红色笔记本");
+        when(call.content()).thenReturn(modelResponse);
+        retrieved("LAPTOP");
+        when(products.findListByParam(any())).thenReturn(List.of(product("LAPTOP", "笔记本", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("LAPTOP", "BLUE", "4999", 4)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("LAPTOP", "BLUE", "颜色", "蓝色")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        assertThat(answer.text()).isEqualTo("[]");
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "找2.7米、35元以内、有货的鲫鱼竿|true",
+            "只找2.7米的鲫鱼竿，30元以内，还要有货。|false"
+    }, delimiter = '|')
+    void realCatalogCombinationUsesLengthBudgetAndStockFromSameSku(String question, boolean hasMatch) {
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("""
+                [{"intent":"PRODUCT_SEARCH","shopping":[{"category":"鱼竿","property":{"name":"长度","value":"2.7米"}}]}]
+                """);
+        retrieved("ROD");
+        when(products.findListByParam(any())).thenReturn(List.of(product("ROD", "鲫鱼竿", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("ROD", "SHORT", "32.50", 4), sku("ROD", "LONG", "18.16", 4)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("ROD", "SHORT", "颜色分类", "37调【轻细手感】2.7米无涂装仅重11克"),
+                specification("ROD", "LONG", "颜色分类", "37调【轻细手感】3.6米仅重21克")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        if (hasMatch) {
+            assertThat(answer.text()).contains("SHORT", "\"price\":32.50", "\"minPrice\":32.50").doesNotContain("LONG");
+        } else {
+            assertThat(answer.text()).isEqualTo("[]");
+        }
+        verify(call).content();
     }
 
     @ParameterizedTest
@@ -293,6 +427,84 @@ class ChatResponseBoundaryTest {
         ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
         assertThat(answer.bizData()).isEqualTo("[\"DEV\",\"AIR\"]");
         assertThat(answer.text()).contains("DEV16", "AIR16").doesNotContain("PRO32", "DUO8", "OFFICE8", "DEV32");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"太贵了，换成20元以内、有货的鱼竿", "太贵了，想换成20块钱以内的"})
+    void loweringTheBudgetRechecksOtherSkusOfThePreviousProductEvenWhenRecallMissesIt(String question) {
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"purpose\":\"太贵了\"}}");
+        when(messages.findListByParam(any())).thenReturn(List.of(round("找2.7米的鲫鱼竿", "上一张卡片", "product_search", "[\"ROD\"]")));
+        prepareCatalogRod();
+        retrieved();
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.text()).contains("ROD36", "3.6米", "\"price\":18.16").doesNotContain("ROD27");
+        verify(rag).publishedProductReferences(List.of("ROD"));
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void namingTheRodAfterAClarificationKeepsTheOriginalLength(boolean historicalClarification) {
+        String original = "还是刚才那款鱼竿，给我3.6米的";
+        message.setUserMessage(original);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}", "{\"intent\":\"CHAT\"}");
+        ChatComponent.Answer clarification = component.answer(message, execution, ignored -> {}).block();
+        assertThat(clarification.text()).isEqualTo(RequirementExtractor.PRODUCT_TARGET_QUESTION);
+        assertThat(clarification.bizData()).isEqualTo(AiHistoryContext.PENDING_PRODUCT_TARGET);
+        verifyNoInteractions(vectors, skus);
+
+        message.setUserMessage("就叫鱼竿");
+        when(messages.findListByParam(any())).thenReturn(List.of(round(original, clarification.text(), "chat",
+                historicalClarification ? null : clarification.bizData())));
+        prepareCatalogRod();
+        retrieved("ROD");
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        assertThat(answer.text()).contains("ROD36", "3.6米", "\"price\":18.16").doesNotContain("ROD27");
+        ArgumentCaptor<SearchRequest> query = ArgumentCaptor.forClass(SearchRequest.class);
+        verify(vectors).similaritySearch(query.capture());
+        assertThat(query.getValue().getQuery()).contains("鱼竿", "3.6米").doesNotContain("刚才那款");
+        verify(call, times(2)).content();
+    }
+
+    @Test
+    void aShortLengthFollowUpUsesTheSinglePreviousProduct() {
+        message.setUserMessage("3.6米的");
+        when(call.content()).thenReturn("{\"intent\":\"CLARIFY\"}");
+        when(messages.findListByParam(any())).thenReturn(List.of(round("找2.7米的鲫鱼竿", "上一张卡片", "product_search", "[\"ROD\"]")));
+        prepareCatalogRod();
+        retrieved();
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.text()).contains("ROD36", "3.6米", "\"price\":18.16").doesNotContain("ROD27");
+    }
+
+    @Test
+    void shortLengthAfterMultipleRecommendationsAsksWhichProduct() {
+        message.setUserMessage("3.6米的");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(messages.findListByParam(any())).thenReturn(List.of(round("找鱼竿", "上轮的多张卡片", "product_search", "[\"ROD\",\"OTHER\"]")));
+        when(products.findListByParam(any())).thenReturn(List.of(product("ROD", "鲫鱼竿", ""), product("OTHER", "溪钓鱼竿", "")));
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text()).isEqualTo(RequirementExtractor.PRODUCT_TARGET_QUESTION);
+        verifyNoInteractions(vectors, skus);
+    }
+
+    private void prepareCatalogRod() {
+        when(products.findListByParam(any())).thenReturn(List.of(product("ROD", "鲫鱼竿", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("ROD", "ROD27", "32.50", 339),
+                sku("ROD", "ROD36", "18.16", 187), sku("ROD", "ROD39", "19.50", 239)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("ROD", "ROD27", "颜色分类", "37调【轻细手感】2.7米无涂装仅重11克"),
+                specification("ROD", "ROD36", "颜色分类", "37调【轻细手感】3.6米仅重21克"),
+                specification("ROD", "ROD39", "颜色分类", "37调【轻细手感】3.9米仅重26克")));
     }
 
     @Test
@@ -415,7 +627,7 @@ class ChatResponseBoundaryTest {
         AgentMessage recent = round("新问题", "新回答", "chat", null);
         AgentMessage older = round("旧问题", "很长的旧回答".repeat(200), "chat", null);
         when(messages.findListByParam(any())).thenReturn(List.of(recent, older));
-        assertThat(new AiHistoryContext(messages, products, orders, 50).load(message))
+        assertThat(new AiHistoryContext(messages, products, orders, 50).load(message).modelMessages())
                 .extracting(Message::getText).containsExactly("新问题", "新回答");
     }
 
@@ -434,7 +646,7 @@ class ChatResponseBoundaryTest {
                 round("订单", "旧订单详情", "query_order", "[\"O1\",\"O2\"]")));
         when(products.findListByParam(any())).thenReturn(List.of(available));
         when(orders.findListByParam(any())).thenReturn(List.of(owned, foreign));
-        List<Message> history = new AiHistoryContext(messages, products, orders, 2048).load(message);
+        List<Message> history = new AiHistoryContext(messages, products, orders, 2048).load(message).modelMessages();
         assertThat(history).extracting(Message::getText)
                 .containsExactly("订单", "可引用订单ID [\"O1\"]", "商品", "可引用商品ID [\"P1\"]");
         verify(products).findListByParam(argThat(query -> query.getStatus().equals(ProductStatusEnum.ON_SALE.getStatus())));

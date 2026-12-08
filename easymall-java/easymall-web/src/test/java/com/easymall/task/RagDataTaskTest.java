@@ -33,6 +33,22 @@ import static org.mockito.Mockito.when;
 /** 覆盖分批写入失败和存量迁移期间的读取规则。 */
 class RagDataTaskTest {
     @Test
+    void previousRecommendationsStillNeedCurrentPublishedVersions() {
+        var vectors = new RagDataTask();
+        var sync = mock(SearchSyncService.class);
+        ReflectionTestUtils.setField(vectors, "searchSyncService", sync);
+        List<String> ids = List.of("current", "pending", "unpublished", "legacy");
+        when(sync.states(SearchSyncService.PRODUCT_VECTOR, ids)).thenReturn(Map.of(
+                "current", new SearchSyncState("current", 2, 2),
+                "pending", new SearchSyncState("pending", 3, 2),
+                "unpublished", new SearchSyncState("unpublished", 0, 0)));
+
+        assertThat(vectors.publishedProductReferences(ids)).containsExactly("current", "legacy");
+        ReflectionTestUtils.setField(vectors, "allowLegacyDocuments", false);
+        assertThat(vectors.publishedProductReferences(ids)).containsExactly("current");
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void secondBatchFailureStopsBeforeCleanupAndExposesNeitherVersion() {
         var vectors = new RagDataTask();

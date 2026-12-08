@@ -32,6 +32,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static com.easymall.component.shopping.RequirementExtractor.normalized;
+import static com.easymall.component.shopping.RequirementExtractor.normalizedAttributeValue;
 import static com.easymall.component.shopping.RequirementExtractor.normalizedPropertyName;
 
 /**
@@ -154,7 +155,7 @@ public class ProductFactService {
     private static ProductMatch recommendation(ProductInfo product, List<ProductSku> variants,
                                                Map<String, ProductPropertyValue> labels, ShoppingRequirement requirement,
                                                String factsReadAt) {
-        // 按库存降序、价格升序排序，优先推荐有库存的 SKU，价格作为次级排序条件
+        // 将有货的 SKU 排在缺货或库存未知的 SKU 前面。这个比较器按是否有货分组。
         Comparator<ProductSku> order = Comparator.comparing(sku -> sku.getStock() == null || sku.getStock() <= 0);
         // 如果有价格限制或偏好低价，则按价格排序
         if (requirement.maxPrice() != null || requirement.preferLowerPrice()) {
@@ -166,8 +167,9 @@ public class ProductFactService {
         // 获取到用户输入需求的目的和偏好
         List<String> requestedEvidence = Stream.concat(Stream.ofNullable(requirement.purpose()), requirement.preferences().stream())
                 .distinct().toList();
-        // 过滤掉价格不合格的 SKU
+        // 价格和库存都在同一条 SKU 上核对。例如一条规格低价但缺货，不能借用另一条规格的库存。
         return variants.stream().filter(sku -> validPrice(sku.getPrice(), requirement))
+                // 用户明确要求有货时，库存必须大于零。零库存和未知库存均无法通过这一关。
                 .filter(sku -> !requirement.inStock() || (sku.getStock() != null && sku.getStock() > 0))
                 .filter(sku -> sku.getPropertyValueIdHash() != null && !sku.getPropertyValueIdHash().isBlank())
                 .sorted(order)
@@ -249,8 +251,9 @@ public class ProductFactService {
         if (!supported.isEmpty()) {
             reasons.add("商品资料注明「" + String.join("、", supported) + "」");
         }
+        BigDecimal skuPrice = sku.getPrice();
         var card = new RecommendationResult(product.getProductId(), product.getProductName(), product.getCover(),
-                product.getTotalSale(), sku.getPropertyValueIdHash(), sku.getPrice(), sku.getStock(), specs, factsReadAt,
+                product.getTotalSale(), sku.getPropertyValueIdHash(), skuPrice, skuPrice, sku.getStock(), specs, factsReadAt,
                 List.copyOf(reasons));
         return new ProductMatch(card, supported.size());
     }
@@ -260,7 +263,7 @@ public class ProductFactService {
      */
     private static boolean matchesAttribute(List<Specification> specs, String property, String value) {
         return specs.stream().anyMatch(spec -> normalizedPropertyName(spec.name()).equals(property)
-                && normalized(spec.value()).equals(value));
+                && normalizedAttributeValue(property, spec.value()).equals(value));
     }
 
     /**
@@ -313,12 +316,13 @@ public class ProductFactService {
      * @param totalSale 总销售量
      * @param propertyValueIdHash SKU 哈希
      * @param price 价格
+     * @param minPrice 旧购物端读取的价格字段，使用相同的推荐 SKU 价格
      * @param stock 库存
      * @param specifications 规格
      * @param factsReadAt 校验时间
      * @param reasons 校验理由
      */
     public record RecommendationResult(String productId, String productName, String cover, Integer totalSale,
-                                       String propertyValueIdHash, BigDecimal price, Integer stock,
+                                       String propertyValueIdHash, BigDecimal price, BigDecimal minPrice, Integer stock,
                                        List<Specification> specifications, String factsReadAt, List<String> reasons) {}
 }

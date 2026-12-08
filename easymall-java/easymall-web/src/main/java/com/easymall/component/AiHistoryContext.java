@@ -1,5 +1,6 @@
 package com.easymall.component;
 
+import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.enums.ProductStatusEnum;
@@ -35,6 +36,7 @@ import java.util.stream.Collectors;
  */
 @Component
 public class AiHistoryContext {
+    static final String PENDING_PRODUCT_TARGET = "shopping:pending-target";
     /** 先限制数据库读取的最近轮数，再按 Token 预算决定保留哪些轮次。 */
     private static final int HISTORY_LIMIT = 10;
     /** 每张历史卡片参与校验的不同业务 ID 数量上限。 */
@@ -65,11 +67,11 @@ public class AiHistoryContext {
      * 同一份历史可以供意图识别和普通问答使用。
      *
      * @param current 已受理的当前消息，提供用户 ID、会话 ID 和消息 ID
-     * @return 符合历史预算的模型消息，预算设为 0 或无会话时为空
+     * @return 符合历史预算的模型消息以及最近一轮导购上下文
      */
-    public List<Message> load(AgentMessage current) {
+    public History load(AgentMessage current) {
         if (tokenBudget == 0 || current.getConversationId() == null) {
-            return List.of();
+            return new History(List.of(), null, null);
         }
 
         AgentMessageQuery query = new AgentMessageQuery();
@@ -92,6 +94,10 @@ public class AiHistoryContext {
         int remaining = tokenBudget;
 
         List<Message> history = new ArrayList<>();
+        // 上一轮导购信息
+        ShoppingTurn previousShopping = null;
+        // 等待的目标问题
+        String pendingTargetQuestion = null;
         for (Round round : rounds) {
             String reply = switch (round.type()) {
                 // 校验商品和订单引用
@@ -107,13 +113,22 @@ public class AiHistoryContext {
             if (cost > remaining) {
                 break;
             }
+            // 只有历史消息才可能包含导购信息
+            if (history.isEmpty()) {
+                // 只有紧接着上一轮导购或追问才续接，避免把旧会话主题带入新问题。
+                if (round.type() == UserIntentEnum.PRODUCT_SEARCH) {
+                    previousShopping = new ShoppingTurn(round.question(), round.ids().stream().filter(visibleProducts::contains).toList());
+                } else if (round.waitingForProductTarget()) {
+                    pendingTargetQuestion = round.question();
+                }
+            }
             remaining -= cost;
             // 当前轮更早，插到列表头部。先插回复再插问题，最终顺序是「问题、回复」。
             history.addFirst(new AssistantMessage(reply));
             history.addFirst(new UserMessage(round.question()));
         }
 
-        return history;
+        return new History(List.copyOf(history), previousShopping, pendingTargetQuestion);
     }
 
     /**
@@ -168,7 +183,7 @@ public class AiHistoryContext {
      * @param type 业务意图
      * @param ids 业务引用 ID 列表
      */
-    private record Round(String question, String answer, UserIntentEnum type, List<String> ids) {
+    private record Round(String question, String answer, UserIntentEnum type, List<String> ids, boolean waitingForProductTarget) {
         private static Round from(AgentMessage message) {
             UserIntentEnum type = UserIntentEnum.CHAT;
             if (UserIntentEnum.PRODUCT_SEARCH.getKey().equals(message.getBizType())) {
@@ -178,7 +193,12 @@ public class AiHistoryContext {
             }
             List<String> ids = type == UserIntentEnum.CHAT ? List.of() : cardIds(message.getBizData());
             // 封装为 Round 问答结构对象
-            return new Round(message.getUserMessage(), message.getAssistantMessage(), type, ids);
+            boolean waitingForProductTarget = type == UserIntentEnum.CHAT
+                    && (PENDING_PRODUCT_TARGET.equals(message.getBizData())
+                    || (RequirementExtractor.PRODUCT_TARGET_QUESTION.equals(message.getAssistantMessage())
+                    && RequirementExtractor.refersToSameProduct(message.getUserMessage())));
+
+            return new Round(message.getUserMessage(), message.getAssistantMessage(), type, ids, waitingForProductTarget);
         }
 
         /**
@@ -199,4 +219,17 @@ public class AiHistoryContext {
             }
         }
     }
+
+    /**
+     * 模型对话历史结构
+     * @param modelMessages 模型对话消息列表
+     * @param previousShopping 上一轮导购信息
+     * @param pendingTargetQuestion 等待的目标问题
+     */
+    public record History(List<Message> modelMessages, ShoppingTurn previousShopping, String pendingTargetQuestion) {}
+
+    /**
+     * 只能继续引用同一会话中刚返回且仍在售的商品。
+     */
+    public record ShoppingTurn(String question, List<String> productIds) {}
 }
