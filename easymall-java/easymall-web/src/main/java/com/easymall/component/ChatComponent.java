@@ -1,6 +1,9 @@
 package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.component.shopping.RequirementExtractor;
+import com.easymall.component.shopping.RequirementExtractor.ProposedFields;
+import com.easymall.component.shopping.ShoppingRequirement;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.configuration.AiStreamCancellation;
 import com.easymall.entity.constants.Constants;
@@ -8,20 +11,19 @@ import com.easymall.entity.dto.OrderToolTarget;
 import com.easymall.entity.dto.ToolResult;
 import com.easymall.entity.enums.DateTimePatternEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
-import com.easymall.entity.enums.ProductStatusEnum;
 import com.easymall.entity.enums.PromptTypeEnum;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.po.OrderInfo;
-import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.query.OrderInfoQuery;
-import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.service.AiStageRunner;
 import com.easymall.service.AiStageRunner.Phase;
 import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.OrderInfoService;
-import com.easymall.service.ProductInfoService;
+import com.easymall.service.ProductFactService;
+import com.easymall.service.ProductFactService.ProductMatch;
+import com.easymall.service.ProductFactService.RecommendationResult;
 import com.easymall.task.RagDataTask;
 import com.easymall.utils.DateUtil;
 import com.easymall.utils.JsonUtils;
@@ -44,12 +46,14 @@ import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -63,6 +67,7 @@ public class ChatComponent {
     private static final MarkdownCodeBlockCleaner MODEL_JSON_CLEANER = new MarkdownCodeBlockCleaner();
     private static final TypeReference<IntentResult> INTENT_RESULT = new TypeReference<>() {};
     private static final TypeReference<List<ProductCandidate>> PRODUCT_CANDIDATES = new TypeReference<>() {};
+    private static final int RECOMMENDATION_LIMIT = 5;
 
     @Resource
     private AiHistoryContext historyContext;
@@ -78,7 +83,7 @@ public class ChatComponent {
     @Resource
     private RagDataTask ragDataTask;
     @Resource
-    private ProductInfoService productInfoService;
+    private ProductFactService productFacts;
     @Resource
     private OrderInfoService orderInfoService;
     @Resource
@@ -103,7 +108,7 @@ public class ChatComponent {
                 .flatMap(history -> stages.blocking(message, execution, Phase.INTENT, () -> analyzeIntent(message, history))
                         .flatMap(result -> switch (result.intent()) {
                             // 商品搜索
-                            case PRODUCT_SEARCH -> searchProduct(message, execution, result.data());
+                            case PRODUCT_SEARCH -> searchProduct(message, execution, result, history);
                             // 订单查询
                             case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
                                     () -> queryOrder(message, result.target()));
@@ -122,9 +127,20 @@ public class ChatComponent {
      * 先取模型原始响应，再校验 JSON 和意图枚举，分别识别调用故障和格式错误。
      */
     private IntentResult analyzeIntent(AgentMessage message, List<Message> history) {
+        // 构建提示词，包含用户问题，并设定了在商品查询时的特殊要求
         String prompt = String.format(getPromptTemplate(PromptTypeEnum.USER_INTENT), message.getUserMessage())
                 + "\n如果无法判断用户想做什么，请返回 JSON 对象，intent 为 CLARIFY。"
-                + "请仅输出 JSON 对象，字段为 intent、data、orderId、orderItemId、payOrderId，后四项按需提供。";
+                + "请仅输出 JSON 对象，字段为 intent、data、orderId、orderItemId、payOrderId、shopping。"
+                + "\n仅在 PRODUCT_SEARCH 时可增加 shopping 对象。category（商品品类）、brand（指定品牌）、model（指定型号）、"
+                + "purpose（主要用途）、preference（明确偏好）仅填本轮明确出现的原话片段，无则省略。"
+                + "category 使用品类本身，例如‘静音无线鼠标’的品类是‘鼠标’。"
+                + "用户明确指定商品属性时，property 填属性名，value 填本轮原话中的属性值，保留原写法。"
+                + "商城可以有自定义属性，例如功能配置、刀头数量。‘要三刀头的剃须刀’可提取 property 为‘刀头数量’，value 为‘三刀头’。"
+                + "已经用 property 和 value 表达的条件不要再填进 unsupportedSpec。"
+                + "预算、是否有货、容量、长度、重量交给后端解析。"
+                + "明确要求其他无法表达的规格时，unsupportedSpec 填具体规格片段，例如‘144Hz’。"
+                + "预算、库存、容量、长度、重量和上轮商品指代均不能填入 unsupportedSpec。"
+                + "询问商品规格的连续追问仍是 PRODUCT_SEARCH。禁止猜测未提供的属性。";
         // 调用AI大模型获取意图
         String content = call("INTENT_MODEL_FAILED", () -> request().messages(withPrompt(history, prompt)).call().content());
         // 解析模型返回的 JSON 字符串，封装为 IntentResult 意图结果对象
@@ -136,63 +152,127 @@ public class ChatComponent {
     }
 
     /**
-     * 商品召回、模型筛选和查商品详情作为独立阶段运行。
-     * 每个阶段开始前会重新核对活动状态。比如检索期间收到取消，结束检索后不会再发起商品筛选调用。
+     * 商品搜索
+     * 召回后先由 MySQL 事实过滤。仅语义筛选需要再次调用模型。
      */
-    private Mono<Answer> searchProduct(AgentMessage message, Execution execution, String keyword) {
-        // 用用户原文检索向量库，提取出的关键词用于模型在已召回的商品中筛选。
-        String selectionQuery = keyword == null || keyword.isBlank() ? message.getUserMessage() : keyword;
-        // 检索商品向量数据库，返回相似度最高的30个商品
-        // 如果超出相似检索向量数据库的默认时间，则为超时
-        return stages.blocking(message, execution, Phase.RETRIEVAL, () -> retrieve(message.getUserMessage(), RagDataTypeEnum.PRODUCT, 0.45, 30))
-                .flatMap(documents -> documents.isEmpty()
-                        // 如果检索结果为空，返回空卡片
-                        ? Mono.just(Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of()))
-                        // 如果检索结果不为空，根据所检索到的Documents和利用关键词调用模型进行商品筛选，并判断在此期间如果筛选商品时间超过40秒则为超时
-                        : stages.blocking(message, execution, Phase.GENERATION, () -> selectProducts(documents, selectionQuery))
-                                .flatMap(ids -> ids.isEmpty()
-                                        ? Mono.just(Answer.card(UserIntentEnum.PRODUCT_SEARCH, List.of(), List.of()))
-                                        // 如果筛选结果不为空，把AI筛选出的商品 ID 交给数据库查询，并判断在此期间如果封装成卡片时间超过10秒则为超时
-                                        : stages.blocking(message, execution, Phase.QUERY, () -> productCards(ids))));
+    private Mono<Answer> searchProduct(AgentMessage message, Execution execution, IntentResult intent, List<Message> history) {
+        // 获取用户问题
+        String question = message.getUserMessage();
+        // 提取购物要求
+        ShoppingRequirement requirement = RequirementExtractor.extract(question, intent.shopping(), history);
+        if (requirement.clarification() != null) {
+            return Mono.just(Answer.chat(requirement.clarification()));
+        }
+        // 检索商品
+        // 如果检索时长超过15秒则算检索超时
+        return stages.blocking(message, execution, Phase.RETRIEVAL, () -> retrieve(question, RagDataTypeEnum.PRODUCT, 0.45, 30))
+                .flatMap(documents -> {
+                    // 提取商品 ID
+                    List<String> ids = documents.stream().map(ChatComponent::productId).filter(Objects::nonNull).distinct().toList();
+                    if (ids.isEmpty()) {
+                        return Mono.just(productAnswer(List.of()));
+                    }
+                    // 调用商品事实服务获取商品信息
+                    // 如果商品信息获取时长超过10秒则算获取超时
+                    return stages.blocking(message, execution, Phase.QUERY,
+                                    // 根据查询到的商品信息利用商品事实服务进行匹配
+                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> productFacts.match(ids, requirement)))
+                            .flatMap(matches -> recommend(message, execution, documents, matches, requirement, question, intent.data()));
+                });
     }
 
     /**
-     * 把本次召回的文档交给模型筛选，只保留命中候选集的商品 ID。
+     * 根据商品信息推荐商品
+     * @param message 用户消息
+     * @param execution 执行器
+     * @param documents 检索结果
+     * @param matches 匹配结果
+     * @param requirement 购物要求
+     * @param question 用户问题
+     * @param keyword 搜索关键词
+     * @return 商品回答
      */
-    private List<String> selectProducts(List<Document> documents, String selectionQuery) {
-        // 记录本次召回实际出现的商品 ID，供解析模型响应时校验。
-        Set<String> allowedIds = documents.stream().map(document -> document.getMetadata().get("productId"))
-                .filter(String.class::isInstance).map(String.class::cast).collect(Collectors.toSet());
-        // 拼接提示词信息
-        String prompt = String.format(getPromptTemplate(PromptTypeEnum.PRODUCT_SEARCH),
-                JsonUtils.convertObj2Json(documents), selectionQuery)
+    private Mono<Answer> recommend(AgentMessage message, Execution execution, List<Document> documents,
+                                   List<ProductMatch> matches, ShoppingRequirement requirement, String question, String keyword) {
+        if (matches.isEmpty()) {
+            return Mono.just(productAnswer(List.of()));
+        }
+        // 过滤出符合条件的推荐商品
+        List<RecommendationResult> eligible = matches.stream().map(ProductMatch::card).toList();
+        // 找出最有力的证据数量
+        int bestEvidence = matches.stream().mapToInt(ProductMatch::supportedPreferences).max().orElse(0);
+        // 如果有SKU约束且有最有力的证据
+        if (requirement.hasSkuConstraints() && bestEvidence > 0) {
+            // 过滤出最有力的证据
+            List<RecommendationResult> supported = matches.stream().filter(match -> match.supportedPreferences() == bestEvidence)
+                    .map(ProductMatch::card).toList();
+            return Mono.just(productAnswer(orderedCards(supported, requirement)));
+        }
+        // 如果有确切型号或有确切的价格、库存或具体规格条件且有品类但无用途和偏好
+        if (requirement.hasExactTarget() || (requirement.hasSkuConstraints() && requirement.category() != null
+                && requirement.purpose() == null && requirement.preferences().isEmpty())) {
+            return Mono.just(productAnswer(orderedCards(eligible, requirement)));
+        }
+        //获取关键词，如果关键词是null，则使用用户问题作为关键词
+        String query = keyword == null || keyword.isBlank() ? question : question + "\n检索关键词：" + keyword;
+        // 调用商品模型进行商品选择，如果选择时长超过40秒则算选择超时
+        return stages.blocking(message, execution, Phase.GENERATION,
+                () -> productAnswer(orderedCards(selectProducts(documents, eligible, query), requirement)));
+    }
+
+    /**
+     * 按购物要求排序商品
+     * @param cards 商品列表
+     * @param requirement 购物要求
+     * @return 排序后的商品列表
+     */
+    private static List<RecommendationResult> orderedCards(List<RecommendationResult> cards, ShoppingRequirement requirement) {
+        return requirement.preferLowerPrice()
+                ? cards.stream().sorted(Comparator.comparing(RecommendationResult::price)).toList() : cards;
+    }
+
+    private static String productId(Document document) {
+        return document.getMetadata().get("productId") instanceof String id && !id.isBlank() ? id : null;
+    }
+
+    /**
+     * 从检索结果中选择商品
+     * 模型只做相关性选择。价格、库存和规格仍取自已校验的卡片。
+     */
+    private List<RecommendationResult> selectProducts(List<Document> documents, List<RecommendationResult> eligible,
+                                                       String question) {
+        // 转换为 Map，key为商品ID
+        Map<String, RecommendationResult> allowed = eligible.stream()
+                .collect(Collectors.toMap(RecommendationResult::productId, Function.identity()));
+        // 过滤相似搜索出的document
+        var evidence = documents.stream().filter(document -> {
+            String id = productId(document);
+            return id != null && allowed.containsKey(id);
+        }).collect(Collectors.toMap(ChatComponent::productId, Document::getText, (first, next) -> first));
+        // 构建候选商品列表
+        var candidates = eligible.stream().map(card -> Map.of("productId", card.productId(), "productName", card.productName(),
+                "price", card.price(), "inStock", card.stock() != null && card.stock() > 0, "specifications", card.specifications(),
+                "description", evidence.getOrDefault(card.productId(), ""))).toList();
+        //获取提示词
+        String prompt = String.format(getPromptTemplate(PromptTypeEnum.PRODUCT_SEARCH), JsonUtils.convertObj2Json(candidates), question)
+                + "\n这些候选的价格和可售规格均已校验。仅选择用途和品类符合的商品。"
                 + "\n请仅输出 JSON 数组。每项只包含 productId 字符串，无匹配商品时输出空数组。";
-        // 调用AI大模型进行商品筛选（一次性返回所有结果）
+        // 调用大模型进行商品选择
         String content = call("PRODUCT_MODEL_FAILED", () -> request().user(prompt).call().content());
-        // 解析模型返回的 JSON 字符串，封装为 ProductCandidate 商品候选对象
-        List<ProductCandidate> candidates = parse(content, PRODUCT_CANDIDATES, "INVALID_PRODUCT_RESPONSE");
-        // 校验商品候选对象是否为空或 ID 是否为空
-        if (candidates.stream().anyMatch(candidate -> candidate == null
+        // 解析模型返回的 JSON 字符串，封装为 ProductCandidate 意图结果对象
+        List<ProductCandidate> selected = parse(content, PRODUCT_CANDIDATES, "INVALID_PRODUCT_RESPONSE");
+        // 校验选择结果
+        if (selected.stream().anyMatch(candidate -> candidate == null
                 || candidate.productId() == null || candidate.productId().isBlank())) {
             throw new AnswerException("INVALID_PRODUCT_RESPONSE", null);
         }
-        // 只采纳本次召回中存在的 ID，并回查数据库确认商品仍在售。
-        return candidates.stream().map(ProductCandidate::productId)
-                .filter(allowedIds::contains).distinct().toList();
+        //获取到选择的商品的ID，然后由所选择的商品ID从Map<String, RecommendationResult> allowed中获取对应的RecommendationResult，过滤不为null后返回
+        return selected.stream().map(ProductCandidate::productId).distinct().map(allowed::get).filter(Objects::nonNull).toList();
     }
 
-    /**
-     * 根据筛选后的 ID 回查当前在售商品，组装一次性返回的商品卡片。
-     */
-    private Answer productCards(List<String> productIds) {
-        ProductInfoQuery query = new ProductInfoQuery();
-        query.setProductIdList(productIds);
-        query.setStatus(ProductStatusEnum.ON_SALE.getStatus());
-        query.setOrderBy("create_time desc");
-        //根据筛选出来的商品 ID 查询商品详情
-        List<ProductInfo> products = call("PRODUCT_LOOKUP_FAILED", () -> productInfoService.findListByParam(query));
-
-        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, products, products.stream().map(ProductInfo::getProductId).toList());
+    private static Answer productAnswer(List<RecommendationResult> results) {
+        List<RecommendationResult> cards = results.stream().limit(RECOMMENDATION_LIMIT).toList();
+        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, cards, cards.stream().map(RecommendationResult::productId).toList());
     }
 
     /**
@@ -433,7 +513,9 @@ public class ChatComponent {
         }
     }
 
-    /** 模型可返回的意图类型，解析时兼容首尾空白与大小写。 */
+    /**
+     * 模型可返回的意图类型，解析时兼容首尾空白与大小写。
+     */
     enum Intent {
         PRODUCT_SEARCH, QUERY_ORDER, REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS, CHAT, CLARIFY;
 
@@ -450,8 +532,9 @@ public class ChatComponent {
      * @param orderId 订单编号
      * @param orderItemId 订单明细编号
      * @param payOrderId 支付订单编号
+     * @param shopping 意图识别模型从用户原话中提取的候选字段
      */
-    record IntentResult(Intent intent, String data, String orderId, String orderItemId, String payOrderId) {
+    record IntentResult(Intent intent, String data, String orderId, String orderItemId, String payOrderId, ProposedFields shopping) {
         OrderToolTarget target() {
             return new OrderToolTarget(orderId, orderItemId, payOrderId);
         }

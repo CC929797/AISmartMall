@@ -55,9 +55,13 @@ def evaluate(output, dataset_path, fixture_path):
     faq_keys = {str(value): key for key, value in ids.get('faqs', {}).items()}
     order_keys = {value: key for key, value in ids.get('orders', {}).items()}
     facts = defaultdict(list)
+    sku_facts = {}
     for sku in ids.get('skuFacts', []):
         facts[products[sku['product_id']]].append(sku)
+        sku_facts[sku['product_id'], sku['property_value_id_hash']] = sku
     order_facts = {row['key']: row for row in fixture['orders']}
+    sku_specs = {f"{product['key']}#{sku['key']}": sku['spec']
+                 for product in fixture['products'] for sku in product['skus']}
     by_case = {(row['caseId'], row['lane']): row for row in read_jsonl(output / 'actual.jsonl')}
     model = read_jsonl(output / 'model.jsonl')
     model_by_turn = defaultdict(list)
@@ -197,6 +201,28 @@ def evaluate(output, dataset_path, fixture_path):
                         selected = distinct(sku_keys.get(str(value)) for card in cards
                                             for value in [card.get('skuHash'), card.get('propertyValueIdHash')])
                         check('specificSku', bool(set(selected).intersection(case['relevantSkus'])), '卡片未确认指定规格的 SKU')
+                    if meta.get('verifyDisplayedSkuFacts'):
+                        incorrect_cards = []
+                        for card in cards:
+                            sku_hash = card.get('propertyValueIdHash')
+                            fact = sku_facts.get((card.get('productId'), sku_hash))
+                            sku_key = sku_keys.get(sku_hash)
+                            expected_spec = sku_specs.get(sku_key)
+                            displayed_specs = card.get('specifications') or []
+                            budget = case.get('maxPrice')
+                            valid = (fact is not None and card.get('price') == fact['price']
+                                     and card.get('stock') == fact['stock'] and bool(card.get('factsReadAt'))
+                                     and expected_spec is not None and isinstance(displayed_specs, list)
+                                     and [spec.get('value') for spec in displayed_specs if isinstance(spec, dict)] == [expected_spec]
+                                     and (budget is None or fact['price'] <= budget)
+                                     and (not case.get('inStock') or fact['stock'] > 0)
+                                     and (not case.get('exactSku') or sku_key in case['relevantSkus']))
+                            rollup['displayedSkuTotal'] += 1
+                            rollup['displayedSkuCorrect'] += valid
+                            if not valid:
+                                incorrect_cards.append(str(card.get('productId')))
+                        check('displayedSkuFacts', not incorrect_cards,
+                              '展示 SKU 的归属、价格、库存、规格或约束不符 ' + '、'.join(incorrect_cards))
                 if case.get('textGroups'):
                     normalized = reply.lower()
                     check('groundedText', all(any(fact.lower() in normalized for fact in group) for group in case['textGroups']),
@@ -238,6 +264,8 @@ def evaluate(output, dataset_path, fixture_path):
         '首正文事件 P95（毫秒）': p95(scores['firstText']),
         '首卡片事件 P95（毫秒）': p95(scores['firstCard']),
     }
+    if meta.get('verifyDisplayedSkuFacts'):
+        metrics['展示 SKU 事实与约束正确率'] = fraction(rollup['displayedSkuCorrect'], rollup['displayedSkuTotal'])
     for name in ('input', 'output'):
         token_fields = ('prompt_tokens', 'input_tokens') if name == 'input' else ('completion_tokens', 'output_tokens')
         values = [next((usage[key] for key in token_fields if key in usage), None) for entry in model if isinstance(usage := entry.get('usage'), dict)]

@@ -1,0 +1,324 @@
+package com.easymall.service;
+
+import com.easymall.component.shopping.RequirementExtractor;
+import com.easymall.component.shopping.ShoppingRequirement;
+import com.easymall.component.shopping.ShoppingRequirement.Dimension;
+import com.easymall.component.shopping.ShoppingRequirement.Measurement;
+import com.easymall.entity.enums.ProductStatusEnum;
+import com.easymall.entity.po.ProductInfo;
+import com.easymall.entity.po.ProductPropertyValue;
+import com.easymall.entity.po.ProductSku;
+import com.easymall.entity.po.SysCategory;
+import com.easymall.entity.query.ProductInfoQuery;
+import com.easymall.entity.query.ProductPropertyValueQuery;
+import com.easymall.entity.query.ProductSkuQuery;
+import com.easymall.entity.query.SysCategoryQuery;
+import com.easymall.mappers.ProductPropertyValueMapper;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+
+import static com.easymall.component.shopping.RequirementExtractor.normalized;
+import static com.easymall.component.shopping.RequirementExtractor.normalizedPropertyName;
+
+/**
+ * 为 AI 导购批量查询商品、SKU 和规格属性，并根据用户需求确定可以展示的规格。
+ * 检索阶段提供已通过可见性检查的商品 ID，本服务在 MySQL 中复核在售状态，
+ * 用同一条 SKU 的价格、库存和属性完成硬条件判断，再从合格规格中选出每件商品的推荐项。
+ * 查询结果供聊天卡片展示，价格和库存表示查询时的状态。
+ */
+@Service
+public class ProductFactService {
+    private static final List<String> LAPTOP_NAMES = List.of("笔记本电脑", "笔记本", "laptop");
+
+    private final ProductInfoService productInfoService;
+    private final ProductSkuService productSkuService;
+    private final ProductPropertyValueMapper<ProductPropertyValue, ProductPropertyValueQuery> propertyValueMapper;
+    private final SysCategoryService sysCategoryService;
+
+    public ProductFactService(ProductInfoService productInfoService, ProductSkuService productSkuService,
+                              ProductPropertyValueMapper<ProductPropertyValue, ProductPropertyValueQuery> propertyValueMapper,
+                              SysCategoryService sysCategoryService) {
+        this.productInfoService = productInfoService;
+        this.productSkuService = productSkuService;
+        this.propertyValueMapper = propertyValueMapper;
+        this.sysCategoryService = sysCategoryService;
+    }
+
+    /**
+     * 在只读事务中批量加载候选的商品、SKU 和属性。按传入顺序组装结果，
+     * 避免数据库返回顺序覆盖召回排名，也避免为每件商品分别查询规格。
+     *
+     * @param candidateIds 已通过检索可见性检查、按召回顺序去重的商品 ID
+     * @param requirement 已提取的本轮需求，包含硬条件和排序偏好
+     * @return 按候选顺序排列的结果，每件合格商品最多返回一个 SKU
+     */
+    @Transactional(readOnly = true)
+    public List<ProductMatch> match(List<String> candidateIds, ShoppingRequirement requirement) {
+        if (candidateIds.isEmpty()) {
+            return List.of();
+        }
+        // 记录读取商品、SKU 和属性的时间，用于后续的缓存判断。
+        String factsReadAt = Instant.now().toString();
+        ProductInfoQuery productQuery = new ProductInfoQuery();
+        productQuery.setProductIdList(candidateIds);
+        productQuery.setStatus(ProductStatusEnum.ON_SALE.getStatus());
+        // 获取到查询用户想要商品的分类ID
+        Set<String> categoryIds = catalogCategories(requirement.category());
+        // 过滤掉下架商品，按召回顺序保留商品ID和商品
+        Map<String, ProductInfo> onSale = productInfoService.findListByParam(productQuery).stream()
+                .filter(product -> matchesTarget(product, requirement, categoryIds))
+                .collect(Collectors.toMap(ProductInfo::getProductId, Function.identity()));
+        if (onSale.isEmpty()) {
+            return List.of();
+        }
+        // 过滤掉无用的商品，按召回顺序保留商品 ID
+        List<String> ids = candidateIds.stream().filter(onSale::containsKey).toList();
+        // 获取商品的 SKU 信息
+        ProductSkuQuery skuQuery = new ProductSkuQuery();
+        skuQuery.setProductIdList(ids);
+        Map<String, List<ProductSku>> variants = productSkuService.findListByParam(skuQuery).stream()
+                .collect(Collectors.groupingBy(ProductSku::getProductId));
+        // 获取商品的属性值信息
+        ProductPropertyValueQuery propertyQuery = new ProductPropertyValueQuery();
+        propertyQuery.setProductIdList(ids);
+        // 属性值 ID 按所属商品查找，确保 SKU 使用的是本商品的属性值。
+        Map<String, Map<String, ProductPropertyValue>> labels = propertyValueMapper.selectList(propertyQuery).stream()
+                .collect(Collectors.groupingBy(ProductPropertyValue::getProductId,
+                        Collectors.toMap(ProductPropertyValue::getPropertyValueId, Function.identity())));
+
+        //封装结果为
+        return ids.stream().map(id -> recommendation(onSale.get(id), variants.getOrDefault(id, List.of()),
+                        labels.getOrDefault(id, Map.of()), requirement, factsReadAt))
+                .filter(Objects::nonNull).toList();
+    }
+
+    /**
+     * 将品类名称转换成目录中的分类 ID。查询使用平铺结果，便于匹配商品的一级或二级分类。
+     */
+    private Set<String> catalogCategories(String category) {
+        if (category == null) {
+            return Set.of();
+        }
+        var query = new SysCategoryQuery();
+        query.setCategoryName(category);
+        query.setConvert2Tree(false);
+        return sysCategoryService.findListByParam(query).stream().map(SysCategory::getCategoryId).collect(Collectors.toSet());
+    }
+
+    /**
+     * 先处理商品级条件，型号和品牌还可能来自 SKU 属性，因此在规格阶段检查。
+     */
+    private static boolean matchesTarget(ProductInfo product, ShoppingRequirement requirement, Set<String> categoryIds) {
+        if (!Objects.equals(product.getStatus(), ProductStatusEnum.ON_SALE.getStatus())) {
+            return false;
+        }
+        String name = normalized(product.getProductName());
+        return (requirement.referencedProductId() == null || requirement.referencedProductId().equals(product.getProductId()))
+                && matchesCategory(product, requirement.category(), name, categoryIds);
+    }
+
+    /**
+     * 检查商品是否属于指定的品类。如果品类 ID 为空，则检查商品标题是否包含品类名称。
+     * 例如用户说「笔记本」，而商品标题包含「笔记本电脑」，则匹配成功。
+     */
+    private static boolean matchesCategory(ProductInfo product, String category, String name, Set<String> categoryIds) {
+        if (category == null) {
+            return true;
+        }
+        if (!categoryIds.isEmpty()) {
+            return categoryIds.contains(product.getCategoryId()) || categoryIds.contains(product.getpCategoryId());
+        }
+        // 用户说的品类可能比商城分类细，例如「笔记本」归在「电脑办公」。此时用商品标题匹配。
+        return LAPTOP_NAMES.contains(category) ? LAPTOP_NAMES.stream().anyMatch(name::contains) : name.contains(category);
+    }
+
+    /**
+     * 逐条筛选 SKU。价格、库存、型号和规格均通过后，优先选有更多用途或偏好依据的 SKU。
+     * 依据数相同时优先有库存的规格，有预算上限或偏好低价时接着按价格排序，
+     * 最后按商城规格顺序和 SKU 标识确定结果。
+     */
+    private static ProductMatch recommendation(ProductInfo product, List<ProductSku> variants,
+                                               Map<String, ProductPropertyValue> labels, ShoppingRequirement requirement,
+                                               String factsReadAt) {
+        // 按库存降序、价格升序排序，优先推荐有库存的 SKU，价格作为次级排序条件
+        Comparator<ProductSku> order = Comparator.comparing(sku -> sku.getStock() == null || sku.getStock() <= 0);
+        // 如果有价格限制或偏好低价，则按价格排序
+        if (requirement.maxPrice() != null || requirement.preferLowerPrice()) {
+            order = order.thenComparing(ProductSku::getPrice);
+        }
+        // 按商城规格顺序和 SKU 标识确定结果
+        order = order.thenComparing(ProductSku::getSort, Comparator.nullsLast(Comparator.naturalOrder()))
+                .thenComparing(ProductSku::getPropertyValueIdHash);
+        // 获取到用户输入需求的目的和偏好
+        List<String> requestedEvidence = Stream.concat(Stream.ofNullable(requirement.purpose()), requirement.preferences().stream())
+                .distinct().toList();
+        // 过滤掉价格不合格的 SKU
+        return variants.stream().filter(sku -> validPrice(sku.getPrice(), requirement))
+                .filter(sku -> !requirement.inStock() || (sku.getStock() != null && sku.getStock() > 0))
+                .filter(sku -> sku.getPropertyValueIdHash() != null && !sku.getPropertyValueIdHash().isBlank())
+                .sorted(order)
+                .map(sku -> toRecommendation(product, sku, specifications(sku, labels), requirement, factsReadAt, requestedEvidence))
+                .filter(Objects::nonNull)
+                .max(Comparator.comparingInt(ProductMatch::supportedPreferences)).orElse(null);
+    }
+
+    /**
+     * 按 SKU 实价检查闭区间。需求提取阶段已把严格大小关系转换到以分为单位的边界。
+     */
+    private static boolean validPrice(BigDecimal price, ShoppingRequirement requirement) {
+        return price != null && price.signum() >= 0
+                && (requirement.minPrice() == null || price.compareTo(requirement.minPrice()) >= 0)
+                && (requirement.maxPrice() == null || price.compareTo(requirement.maxPrice()) <= 0);
+    }
+
+    /**
+     * SKU 保存的是用连字符分隔的属性值 ID，展示时还原为属性名和值。
+     * 未找到或值为空的属性会被略过，后续要求该属性时便没有可用事实通过校验。
+     */
+    private static List<Specification> specifications(ProductSku sku, Map<String, ProductPropertyValue> labels) {
+        if (sku.getPropertyValueIds() == null || sku.getPropertyValueIds().isBlank()) {
+            return List.of();
+        }
+        return Arrays.stream(sku.getPropertyValueIds().split("-")).map(labels::get).filter(Objects::nonNull)
+                .filter(property -> !normalized(property.getPropertyValue()).isEmpty())
+                .map(property -> new Specification(property.getPropertyName(), property.getPropertyValue())).toList();
+    }
+
+    /**
+     * 检查价格和库存之外的限制，并用当前商品及 SKU 数据组装卡片。返回 {@code null} 表示这条 SKU
+     * 未满足硬条件。用途和偏好依据仅影响选择和文案，理由取自当前商品名称、描述或该条 SKU 的规格值。
+     */
+    private static ProductMatch toRecommendation(ProductInfo product, ProductSku sku, List<Specification> specs,
+                                                  ShoppingRequirement requirement, String factsReadAt,
+                                                  List<String> requestedEvidence) {
+        // 获取商品名称
+        String name = normalized(product.getProductName());
+        // 检查型号
+        if (requirement.model() != null && !containsModel(name, requirement.model())
+                && specs.stream().noneMatch(spec -> normalized(spec.name()).contains("型号")
+                        && containsModel(normalized(spec.value()), requirement.model()))) {
+            return null;
+        }
+        // 检查品牌
+        if (requirement.brand() != null && !name.contains(requirement.brand())
+                && !matchesAttribute(specs, "品牌", requirement.brand())) {
+            return null;
+        }
+        // 检查属性
+        if (requirement.attribute() != null && !matchesAttribute(specs, requirement.attribute().property(), requirement.attribute().value())) {
+            return null;
+        }
+        // 检查规格
+        if (!requirement.measurements().isEmpty()) {
+            List<Measurement> actual = specs.stream().flatMap(spec -> measuredSpecifications(spec, name).stream()).toList();
+            // 每项要求都要在这一条 SKU 的属性中找到依据，例如 32GB 内存和 1TB 硬盘要同时成立。
+            if (!requirement.measurements().stream().allMatch(wanted -> actual.stream()
+                    .anyMatch(fact -> matchesDimension(wanted.dimension(), fact.dimension())
+                            && wanted.comparison().matches(fact.value(), wanted.value())))) {
+                return null;
+            }
+        }
+        // 如果出现价格、库存或尺寸、属性匹配等硬条件，则添加理由
+        List<String> reasons = new ArrayList<>();
+        if (requirement.minPrice() != null || requirement.maxPrice() != null) {
+            reasons.add("所选规格符合预算");
+        }
+        if (requirement.inStock()) {
+            reasons.add("所选规格有货");
+        }
+        if (!requirement.measurements().isEmpty() || requirement.attribute() != null) {
+            reasons.add("符合指定规格");
+        }
+        String description = normalized(product.getProductDesc());
+        List<String> supported = requestedEvidence.stream().filter(term -> name.contains(term) || description.contains(term)
+                || specs.stream().anyMatch(spec -> normalized(spec.value()).contains(term))).toList();
+        if (!supported.isEmpty()) {
+            reasons.add("商品资料注明「" + String.join("、", supported) + "」");
+        }
+        var card = new RecommendationResult(product.getProductId(), product.getProductName(), product.getCover(),
+                product.getTotalSale(), sku.getPropertyValueIdHash(), sku.getPrice(), sku.getStock(), specs, factsReadAt,
+                List.copyOf(reasons));
+        return new ProductMatch(card, supported.size());
+    }
+
+    /**
+     * 在当前 SKU 关联的属性中核对名称和值。目录里的功能配置、刀头数量等自定义属性也走这条规则。
+     */
+    private static boolean matchesAttribute(List<Specification> specs, String property, String value) {
+        return specs.stream().anyMatch(spec -> normalizedPropertyName(spec.name()).equals(property)
+                && normalized(spec.value()).equals(value));
+    }
+
+    /**
+     * 按型号边界匹配，例如指定 Dev14 时，Dev140 与 Dev14-Pro 不会命中这一条件。
+     */
+    private static boolean containsModel(String text, String model) {
+        return Pattern.compile("(?<![a-z0-9-])" + Pattern.quote(model) + "(?![a-z0-9-])").matcher(text).find();
+    }
+
+    /**
+     * 只提容量时可匹配内存或存储，明确提到内存或硬盘时要求属性维度一致。
+     */
+    private static boolean matchesDimension(Dimension wanted, Dimension actual) {
+        return wanted == actual || (wanted == Dimension.CAPACITY && (actual == Dimension.MEMORY || actual == Dimension.STORAGE));
+    }
+
+    /**
+     * 使用与用户需求相同的单位解析已有规格，并兼容部分笔记本历史数据的组合规格。
+     */
+    private static List<Measurement> measuredSpecifications(Specification spec, String productName) {
+        List<Measurement> parsed = RequirementExtractor.measurements(spec.value(), spec.name());
+        // 历史笔记本规格有「16GB / 512GB」形式，按已知的内存 / 硬盘顺序读取两项。
+        if (LAPTOP_NAMES.stream().anyMatch(productName::contains) && spec.value().split("/", -1).length == 2
+                && parsed.size() == 2 && parsed.stream().allMatch(item -> item.dimension() == Dimension.CAPACITY)) {
+            return List.of(new Measurement(Dimension.MEMORY, parsed.get(0).value(), parsed.get(0).comparison()),
+                    new Measurement(Dimension.STORAGE, parsed.get(1).value(), parsed.get(1).comparison()));
+        }
+        return parsed;
+    }
+
+    /**
+     * 从 SKU 关联的商品属性中读取的原始名称和值，供卡片展示。
+     */
+    public record Specification(String name, String value) {}
+
+    /**
+     * 通过硬条件校验的卡片，以及其中有商品资料支持的用途和偏好数量，供导购编排选择。
+     * @param card 推荐卡片
+     * @param supportedPreferences 有商品资料支持的用途和偏好数量
+     */
+    public record ProductMatch(RecommendationResult card, int supportedPreferences) {}
+
+    /**
+     * 商品推荐卡片的数据契约。商品 ID 与 SKU 哈希共同标识规格，详情页用它们定位对应选项。
+     * {@code price} 和 {@code stock} 来自这条 SKU，空库存表示目录未提供库存数。
+     * {@code factsReadAt} 用 ISO 8601 表示本次查询的时间，{@code reasons} 来自已核对的事实。
+     * @param productId 商品 ID
+     * @param productName 商品名称
+     * @param cover 封面图片
+     * @param totalSale 总销售量
+     * @param propertyValueIdHash SKU 哈希
+     * @param price 价格
+     * @param stock 库存
+     * @param specifications 规格
+     * @param factsReadAt 校验时间
+     * @param reasons 校验理由
+     */
+    public record RecommendationResult(String productId, String productName, String cover, Integer totalSale,
+                                       String propertyValueIdHash, BigDecimal price, Integer stock,
+                                       List<Specification> specifications, String factsReadAt, List<String> reasons) {}
+}

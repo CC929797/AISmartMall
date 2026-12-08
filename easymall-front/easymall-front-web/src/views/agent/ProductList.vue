@@ -2,10 +2,10 @@
   <div class="product-panel">
     <div class="product-panel-title">以下是为你推荐的商品</div>
     <div class="product-list">
-      <ProductGridItem v-for="item in data" :data="item" />
+      <ProductGridItem v-for="item in data" :key="item.productId" :data="item" part-type="recommendation" />
     </div>
     <div v-if="data.length == 0" class="no-product">
-      <NoData msg="抱歉没有搜索到商品"></NoData>
+      <NoData msg="未找到符合当前条件的商品，可以调整预算或规格后再试。"></NoData>
     </div>
   </div>
 </template>
@@ -13,8 +13,6 @@
 <script setup>
 import NoData from '@/components/NoData.vue';
 import ProductGridItem from '@/views/product/ProductGridItem.vue'
-import { ref, reactive, getCurrentInstance, nextTick } from 'vue'
-const { proxy } = getCurrentInstance()
 
 const props = defineProps({
   data: {

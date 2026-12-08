@@ -307,7 +307,7 @@ def run(args, cases):
             'chatModel': config['chat'], 'embeddingModel': config['embedding'], 'vectorIndex': 'easymall-eval17-' + run_id,
             'concurrency': 1, 'database': 'easymall_test', 'vectorDimensions': 1024, 'modelMaxCalls': args.max_calls,
             'modelMaxInputChars': args.max_input_chars, 'modelMaxOutputReserve': args.max_output_reserve,
-            'modelMaxTokensPerChat': args.max_tokens_per_chat, 'retries': 0}
+            'modelMaxTokensPerChat': args.max_tokens_per_chat, 'retries': 0, 'verifyDisplayedSkuFacts': True}
     print('Step 17 output:', output, flush=True)
     relay = Relay(config, args, output, cases)
     command = [args.maven, '-B', '-ntp', '-Dfile.encoding=UTF-8', '-pl', 'easymall-web', '-am', '-Dtest=Step17EvaluationTest',
