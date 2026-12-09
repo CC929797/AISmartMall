@@ -66,21 +66,32 @@ const sendMessage = async () => {
   }
   const previous = attempts.get(scope)
   const clientRequestId = previous?.text === text ? previous.clientRequestId : newRequestId()
+  if (previous && previous.clientRequestId !== clientRequestId) {
+    mitter.emit('messageSubmitting', { conversationId: scope, clientRequestId: previous.clientRequestId, rejected: true })
+  }
   attempts.set(scope, { text, clientRequestId, submitting: true })
-  mitter.emit('messageSubmitting', { conversationId: scope, submitting: true })
+  mitter.emit('messageSubmitting', { conversationId: scope, clientRequestId, text, submitting: true })
   try {
     const result = await proxy.Request({
       url: proxy.Api.sendMessage,
       showLoading: false,
+      showError: false,
       params: { message: text, ...(scope ? { conversationId: scope, clientRequestId } : {}) },
+      errorCallback: (error) => {
+        if (attempts.get(scope)?.clientRequestId !== clientRequestId) return
+        attempts.delete(scope)
+        mitter.emit('messageSubmitting', { conversationId: scope, clientRequestId, rejected: true })
+        if (!disposed) proxy.Message.error(error?.info || '请求失败，请稍后重试')
+      },
     })
     if (!result || attempts.get(scope)?.clientRequestId !== clientRequestId) return
     attempts.delete(scope)
-    mitter.emit('sendMessage', { ...result.data, assistantMessage: result.data.assistantMessage ?? '' })
+    mitter.emit('sendMessage', { ...result.data, clientRequestId: result.data.clientRequestId ?? clientRequestId,
+      userMessage: result.data.userMessage ?? text, assistantMessage: result.data.assistantMessage ?? '' })
   } finally {
     const current = attempts.get(scope)
     if (current?.clientRequestId === clientRequestId) current.submitting = false
-    mitter.emit('messageSubmitting', { conversationId: scope, submitting: false })
+    mitter.emit('messageSubmitting', { conversationId: scope, clientRequestId, submitting: false })
   }
 }
 
@@ -111,11 +122,13 @@ const onAccepted = (message) => {
 onMounted(() => {
   mitter.on('answering', onAnswering)
   mitter.on('sendMessage', onAccepted)
+  mitter.on('messageAccepted', onAccepted)
 })
 onUnmounted(() => {
   disposed = true
   mitter.off('answering', onAnswering)
   mitter.off('sendMessage', onAccepted)
+  mitter.off('messageAccepted', onAccepted)
 })
 </script>
 

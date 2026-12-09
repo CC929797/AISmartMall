@@ -11,6 +11,7 @@ let retryCount = 0;
 let reconnectTimer = null;
 let connectTimer = null;
 let heartbeatTimer = null;
+let attemptId = 0;
 
 const notify = (type, detail = {}) => self.postMessage({ type, ...detail });
 const clearTimers = () => {
@@ -57,6 +58,13 @@ const validMessage = (data) => {
     if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
     const id = data.messageId;
     if (!(Number.isSafeInteger(id) && id >= 0) && !(typeof id === 'string' && /^\d+$/.test(id))) return false;
+    if (data.protocolVersion != null) {
+        return data.protocolVersion === 1 && typeof data.conversationId === 'string'
+            && typeof data.clientRequestId === 'string'
+            && Number.isSafeInteger(data.sequence) && data.sequence > 0
+            && ['ACCEPTED', 'STAGE_CHANGED', 'TEXT_DELTA', 'BUSINESS_CARD', 'COMPLETED', 'FAILED', 'CANCELLED']
+                .includes(data.eventType) && data.payload && typeof data.payload === 'object';
+    }
     if (![0, 1, 2].includes(data.outPutType)) return false;
     if (data.outPutType === 0 && typeof data.assistantMessage !== 'string') return false;
     return data.assistantMessage == null || typeof data.assistantMessage === 'string';
@@ -66,11 +74,23 @@ const connectWs = () => {
     if (!needReconnect || isConnecting || ws) return;
     isConnecting = true;
     notify('connecting');
+    const currentAttempt = ++attemptId;
+    connectTimer = setTimeout(() => failConnection(ws), CONNECT_TIMEOUT);
+    notify('ticket-required', { attemptId: currentAttempt });
+};
+
+const openWithTicket = (command) => {
+    if (!needReconnect || !isConnecting || ws || command.attemptId !== attemptId) return;
+    if (typeof command.ticket !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(command.ticket)) {
+        failConnection(null);
+        return;
+    }
     try {
-        const socket = new WebSocket(wsUrl);
+        const address = new URL(wsUrl);
+        address.searchParams.set('ticket', command.ticket);
+        const socket = new WebSocket(address.href);
         ws = socket;
         const isCurrent = () => needReconnect && ws === socket;
-        connectTimer = setTimeout(() => failConnection(socket), CONNECT_TIMEOUT);
         socket.onopen = () => {
             if (!isCurrent()) return;
             clearTimeout(connectTimer);
@@ -106,9 +126,11 @@ self.onmessage = ({ data: command }) => {
         needReconnect = false;
         disposeSocket();
         notify('closed');
+    } else if (command?.type === 'ticket') {
+        openWithTicket(command);
     } else if (command?.type === 'init' && typeof command.data?.wsUrl === 'string') {
         const url = command.data.wsUrl;
-        if (url === wsUrl && needReconnect && (ws || reconnectTimer !== null)) return;
+        if (url === wsUrl && needReconnect && (isConnecting || ws || reconnectTimer !== null)) return;
         needReconnect = false;
         disposeSocket();
         wsUrl = url;

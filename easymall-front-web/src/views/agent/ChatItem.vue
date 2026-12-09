@@ -6,7 +6,8 @@
     <div class="time">{{ proxy.Utils.formatTimeFriendly(data.sendTime) }}</div>
   </div>
   <div class="message-item">
-    <div v-if="status === ChatStatus.CANCELLED" class="user-cancel">用户取消</div>
+    <div v-if="data.pending" class="ai-item">{{ data.submitting ? '正在发送…' : '发送结果待确认，可重试同一次发送。' }}</div>
+    <div v-else-if="status === ChatStatus.CANCELLED" class="user-cancel">用户取消</div>
     <div v-else-if="status === ChatStatus.FAILED || status === ChatStatus.TIMED_OUT" class="ai-item">
       {{ data.assistantMessage || (status === ChatStatus.TIMED_OUT ? '回答超时，请重新发送。' : '暂时无法回答，请稍后重试。') }}
     </div>
@@ -19,6 +20,7 @@
       <div class="ai-item" v-else>
         <MarkdownView class="markdown-view" :modelValue="data.assistantMessage" v-if="data.assistantMessage">
         </MarkdownView>
+        <span v-else-if="status === ChatStatus.RUNNING && phaseLabel">{{ phaseLabel }}</span>
       </div>
     </template>
   </div>
@@ -39,6 +41,9 @@ const props = defineProps({
   },
 })
 const status = computed(() => props.data.status == null ? null : Number(props.data.status))
+const phaseLabel = computed(() => ({
+  QUERY: '正在读取数据…', INTENT: '正在识别意图…', RETRIEVAL: '正在检索…', GENERATION: '正在生成回答…',
+})[props.data.phase])
 const cards = computed(() => {
   try {
     const parsed = JSON.parse(props.data.assistantMessage)

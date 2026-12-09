@@ -37,7 +37,7 @@ function createChatServer(plugins = []) {
   })
 }
 
-async function mountChat(conversationId) {
+async function mountChat(conversationId, { recover = false } = {}) {
   const server = await createChatServer()
   const { createPinia } = await server.ssrLoadModule('pinia')
   const pinia = createPinia()
@@ -56,7 +56,7 @@ async function mountChat(conversationId) {
   }
   const app = vue.createApp({
     render: () => vue.h('div', [
-      vue.h(listView, { key: 'list:' + selected.value, conversationId: selected.value, ref: getRef('list') }),
+      vue.h(listView, { key: 'list:' + selected.value, conversationId: selected.value, attempts, ref: getRef('list') }),
       vue.h(panelView, { key: 'panel:' + selected.value, conversationId: selected.value, attempts, ref: getRef('panel') }),
     ]),
   })
@@ -64,7 +64,8 @@ async function mountChat(conversationId) {
   app.provide(vue.ssrContextKey, { modules: new Set() })
   const requests = []
   Object.assign(app.config.globalProperties, {
-    Api: { loadHistoryMessage: 'history', sendMessage: 'send', cancelMessage: 'cancel', aiMessage: id => 'message/' + id },
+    Api: { loadHistoryMessage: 'history', sendMessage: 'send', cancelMessage: 'cancel', aiMessage: id => 'message/' + id,
+      ...(recover ? { aiMessageByRequest: (scope, id) => `request/${scope}/${id}` } : {}) },
     Request(config) {
       if (config.url === 'history') return Promise.resolve({ data: { pageNo: 1, pageTotal: 1, list: [] } })
       return new Promise((resolve) => requests.push({ config, resolve }))
@@ -75,7 +76,7 @@ async function mountChat(conversationId) {
   app.mount(node)
   await vue.nextTick()
   return {
-    state, requests, socket: useMessageStore(pinia).onMessage,
+    state, requests, connectionState, socket: useMessageStore(pinia).onMessage,
     async select(id) { selected.value = id; await vue.nextTick() },
     async close() { app.unmount(); node.remove(); await server.close() },
   }
@@ -127,6 +128,21 @@ test('新版终态携带完整正文，旧版完成信号保留已拼接的正�
   assert.equal(current.assistantMessage, '完整正文')
 })
 
+test('结构化卡片和售后指引都能作为完成状态的结果显示', () => {
+  const order = { messageId: 3, status: ChatStatus.RUNNING, assistantMessage: '' }
+  const base = { protocolVersion: 1, messageId: 3 }
+  const payload = { bizType: 'query_order', cards: [{ orderId: 'synthetic' }] }
+  assert.equal(applyChatEvent(order, { ...base, sequence: 1, eventType: 'BUSINESS_CARD', payload }), true)
+  assert.equal(applyChatEvent(order, { ...base, sequence: 2, eventType: 'COMPLETED', status: 2, payload }), true)
+  assert.equal(order.status, ChatStatus.COMPLETE)
+  assert.deepEqual(JSON.parse(order.assistantMessage), payload.cards)
+  const guidance = { messageId: 3, status: ChatStatus.RUNNING }
+  assert.equal(applyChatEvent(guidance, { ...base, sequence: 1, eventType: 'COMPLETED', status: 2,
+    payload: { action: { success: false, userMessage: '请在订单页操作。' } } }), true)
+  assert.equal(guidance.status, ChatStatus.COMPLETE)
+  assert.equal(guidance.assistantMessage, '请在订单页操作。')
+})
+
 test('切换会话隔离迟到的 HTTP 和推送，回到原会话继续使用未确认的请求 ID', async () => {
   const h = await mountChat('session-a')
   try {
@@ -141,7 +157,9 @@ test('切换会话隔离迟到的 HTTP 和推送，回到原会话继续使用�
     h.state.panel.formData.message = '话题 B'
     const sendB = submitB()
     h.socket({ conversationId: 'session-a', messageId: 11, outPutType: 1, status: 2, assistantMessage: '旧话题回复' })
-    assert.equal(h.state.list.dataSource.list.length, 0)
+    assert.equal(h.state.list.dataSource.list.length, 1)
+    assert.equal(h.state.list.dataSource.list[0].userMessage, '话题 B')
+    assert.equal(h.state.list.dataSource.list[0].pending, true)
     h.requests[1].resolve({ data: { conversationId: 'session-b', messageId: 12, status: 1, userMessage: '话题 B' } })
     await sendB
     h.socket({ conversationId: 'session-a', messageId: 12, outPutType: 0, assistantMessage: '不属于 B' })
@@ -156,6 +174,90 @@ test('切换会话隔离迟到的 HTTP 和推送，回到原会话继续使用�
     await retry
     assert.equal(h.state.list.dataSource.list.length, 0)
     assert.equal(h.state.panel.answering, false)
+  } finally {
+    await h.close()
+  }
+})
+
+test('WS 抢先认领占位且 HTTP 回包丢失，重复分片只追加一次，缺口用终态恢复', async () => {
+  const h = await mountChat('session-a')
+  try {
+    h.state.panel.formData.message = '话题'
+    const send = h.state.panel.sendMessage()
+    const clientRequestId = h.requests[0].config.params.clientRequestId
+    const identity = { protocolVersion: 1, conversationId: 'session-a', clientRequestId, messageId: 15 }
+    const message = h.state.list.dataSource.list[0]
+    assert.equal(message.pending, true)
+    h.socket({ ...identity, sequence: 1, eventType: 'ACCEPTED', payload: { question: '话题' } })
+    assert.equal(message.pending, false)
+    assert.equal(message.messageId, 15)
+    const delta = { ...identity, sequence: 2, eventType: 'TEXT_DELTA', payload: { text: '首段' } }
+    h.socket(delta)
+    h.socket({ ...delta })
+    h.requests[0].resolve(null)
+    await send
+    assert.equal(message.assistantMessage, '首段')
+    h.socket({ ...delta, sequence: 4, payload: { text: '尾段' } })
+    assert.equal(message.needsSnapshot, true)
+    assert.equal(message.assistantMessage, '首段')
+    h.socket({ ...identity, sequence: 5, eventType: 'COMPLETED', status: 2, payload: { text: '首段中段尾段' } })
+    assert.equal(h.state.list.dataSource.list.length, 1)
+    assert.equal(message.assistantMessage, '首段中段尾段')
+    h.socket({ ...delta, sequence: 6, payload: { text: '迟到' } })
+    assert.equal(message.assistantMessage, '首段中段尾段')
+  } finally {
+    await h.close()
+  }
+})
+
+test('未收到推送也未收到发送回包时，按原请求 ID 取回已保存的消息', async () => {
+  const h = await mountChat('session-a', { recover: true })
+  try {
+    h.state.panel.formData.message = '话题'
+    const send = h.state.panel.sendMessage()
+    const clientRequestId = h.requests[0].config.params.clientRequestId
+    h.requests[0].resolve(null)
+    await send
+    assert.equal(h.requests[1].config.url, `request/session-a/${clientRequestId}`)
+    h.requests[1].resolve({ data: { clientRequestId, conversationId: 'session-a', messageId: 8,
+      status: 2, assistantMessage: '保存的正文' } })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(h.state.list.dataSource.list.length, 1)
+    assert.equal(h.state.list.dataSource.list[0].assistantMessage, '保存的正文')
+  } finally {
+    await h.close()
+  }
+})
+
+test('重连后立即查询活动消息快照并恢复断线时完成的正文', async () => {
+  const h = await mountChat('session-a')
+  try {
+    h.state.panel.formData.message = '话题'
+    const send = h.state.panel.sendMessage()
+    h.requests[0].resolve({ data: { conversationId: 'session-a', messageId: 9, status: 1 } })
+    await send
+    h.connectionState.value = { status: 'reconnecting' }
+    await vue.nextTick()
+    h.connectionState.value = { status: 'connected' }
+    await new Promise(resolve => setTimeout(resolve, 20))
+    assert.equal(h.requests[1].config.url, 'message/9')
+    h.requests[1].resolve({ data: { conversationId: 'session-a', messageId: 9, status: 2, assistantMessage: '断线后保存' } })
+    await vue.nextTick()
+    assert.equal(h.state.list.dataSource.list[0].assistantMessage, '断线后保存')
+  } finally {
+    await h.close()
+  }
+})
+
+test('同会话旧消息的迟到分片不切换当前正在回答的消息', async () => {
+  const h = await mountChat('session-a')
+  try {
+    const base = { protocolVersion: 1, conversationId: 'session-a', sequence: 1, eventType: 'ACCEPTED' }
+    h.socket({ ...base, messageId: 7, clientRequestId: 'old', payload: { question: '旧问题' } })
+    h.socket({ ...base, messageId: 8, clientRequestId: 'new', payload: { question: '新问题' } })
+    h.socket({ ...base, messageId: 7, clientRequestId: 'old', sequence: 2, eventType: 'TEXT_DELTA', payload: { text: '旧分片' } })
+    assert.equal(h.state.panel.messageId, 8)
+    assert.equal(h.state.list.dataSource.list[1].assistantMessage, '')
   } finally {
     await h.close()
   }

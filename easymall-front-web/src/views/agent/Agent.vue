@@ -29,7 +29,7 @@
     </div>
     <template v-if="selected">
       <!-- 切换会话时重建列表和发送面板，重新加载第一页并重置当前会话的发送状态。 -->
-      <ChatList :key="'history-' + selectedId" class="chat-list-panel" :conversation-id="selectedId" />
+      <ChatList :key="'history-' + selectedId" class="chat-list-panel" :conversation-id="selectedId" :attempts="attempts" />
       <SendPanel v-if="!selected.archived" :key="'send-' + selectedId" :conversation-id="selectedId" :attempts="attempts" />
       <p v-else class="conversation-notice">会话已归档，可以查看历史消息。</p>
     </template>
@@ -88,8 +88,32 @@ const creating = ref(false)
 const archiving = ref(false)
 const listFailed = ref(false)
 let sessionVersion = 0
+let pendingOwner
 
 const selectionKey = (owner) => `easymall.agent.conversation.${owner}`
+const pendingKey = (owner) => `easymall.agent.pending.${owner}`
+
+// 仅暂存尚未确认的发送。同一页签刷新后仍按原请求 ID 查找或重试。
+watch(attempts, () => {
+  if (!pendingOwner) return
+  try {
+    if (!attempts.size) window.sessionStorage.removeItem(pendingKey(pendingOwner))
+    else window.sessionStorage.setItem(pendingKey(pendingOwner), JSON.stringify(Array.from(attempts,
+      ([id, { text, clientRequestId }]) => [id, { text, clientRequestId }])))
+  } catch { /* 存储不可用时使用内存中的发送记录。 */ }
+}, { flush: 'sync' })
+
+const restoreAttempts = (owner) => {
+  try {
+    const saved = JSON.parse(window.sessionStorage.getItem(pendingKey(owner)) ?? '[]')
+    if (!Array.isArray(saved)) return
+    for (const [id, request] of saved) {
+      if (typeof id === 'string' && typeof request?.clientRequestId === 'string' && typeof request.text === 'string') {
+        attempts.set(id, { ...request, submitting: false })
+      }
+    }
+  } catch { /* 单个页签的无效暂存无需阻塞聊天页面。 */ }
+}
 
 const selectConversation = (id) => {
   selectedId.value = id
@@ -178,14 +202,20 @@ const archiveConversation = async () => {
   if (result) conversation.archived = true
 }
 
-watch(ownerId, (owner) => {
+watch([ownerId, () => login.userInfo?.token], ([owner], [previous]) => {
   sessionVersion++
+  pendingOwner = null
+  if (previous && previous !== owner) {
+    try { window.sessionStorage.removeItem(pendingKey(previous)) } catch { /* 存储可能不可用。 */ }
+  }
   attempts.clear()
   conversations.value = []
   selectedId.value = ''
   createDialogVisible.value = false
   loadingConversations.value = creating.value = archiving.value = listFailed.value = false
   if (owner) {
+    restoreAttempts(owner)
+    pendingOwner = owner
     initWs()
     loadConversations()
   }
@@ -193,6 +223,7 @@ watch(ownerId, (owner) => {
 
 onUnmounted(() => {
   sessionVersion++
+  pendingOwner = null
   attempts.clear()
   closeWebSocket()
 })

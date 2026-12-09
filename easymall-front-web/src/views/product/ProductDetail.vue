@@ -130,8 +130,13 @@ const selectedSku = ref({})
 const selectedProperty = ref({})
 const propertyImageMap = ref({})
 const initDefaultPropertySelected = () => {
-  selectedSku.value = skuList.value[0]
-  const propertyValueIdArray = selectedSku.value.propertyValueIds.split('-')
+  const requestedSku = typeof route.query.sku === 'string' ? route.query.sku : ''
+  const matchingSku = skuList.value.find((sku) => sku.propertyValueIdHash === requestedSku)
+  selectedSku.value = matchingSku ?? skuList.value[0] ?? {}
+  if (requestedSku && !matchingSku) {
+    proxy.Message.warning('推荐的规格已不可用，请重新选择。')
+  }
+  const propertyValueIdArray = (selectedSku.value.propertyValueIds ?? '').split('-')
   //初始化选中的图片
   let initSelect = null
   for (let [index, property] of productPropertyList.value.entries()) {
@@ -140,10 +145,10 @@ const initDefaultPropertySelected = () => {
       if (prop.propertyCover) {
         propertyImageMap[prop.propertyValueId] = prop.propertyCover
         //sku有图，默认替换主图
-        if (initSelect == null) {
+        if (initSelect == null && prop.propertyValueId === selectedProperty.value[property.propertyId]) {
           selectImage(prop.propertyCover)
+          initSelect = prop.propertyCover
         }
-        initSelect = prop.propertyCover
       }
     }
   }

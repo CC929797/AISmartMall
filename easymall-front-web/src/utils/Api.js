@@ -53,6 +53,8 @@ const Api = {
     aiConversations: "/agent/conversations",
     archiveAiConversation: (id) => `/agent/conversations/${encodeURIComponent(id)}/archive`,
     aiMessage: (id) => `/agent/messages/${encodeURIComponent(id)}`,
+    aiMessageByRequest: (conversation, requestId) =>
+        `/agent/conversations/${encodeURIComponent(conversation)}/requests/${encodeURIComponent(requestId)}`,
 }
 const uploadImage = async (file, createThumbnail = false) => {
     let result = await Request({

@@ -3,15 +3,16 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 
-function harness({ fails = false, token = 'synthetic-token' } = {}) {
+function harness({ fails = false, token = 'synthetic-token', request = async () => null } = {}) {
   const workers = [], messages = [], storage = new Map(token ? [['token', token]] : [])
   class Worker {
     constructor() { if (fails) throw new Error('synthetic'); workers.push(this) }
     postMessage(value) { this.command = value }
     terminate() { this.terminated = true }
   }
-  const context = { ref: value => ({ value }), useMessageStore: () => ({ onMessage: value => messages.push(value) }),
-    Worker, URL, localStorage: { getItem: key => storage.get(key) ?? null }, env: { VITE_WS: 'ws://synthetic.invalid/ws/' } }
+  const context = { ref: value => ({ value }), useMessageStore: () => ({ onMessage: value => messages.push(value), reset() {} }),
+    request, AbortController, Worker, URL, localStorage: { getItem: key => storage.get(key) ?? null },
+    env: { VITE_WS: 'ws://synthetic.invalid/ws/' } }
   const source = fs.readFileSync(new URL('../easymall-front-web/src/utils/worker/websocket.manager.js', import.meta.url), 'utf8')
     .replace(/^import .*$/gm, '').replace('export const connectionState', 'const connectionState')
     .replaceAll('import.meta.env', 'env').replaceAll('import.meta.url', "'file:///synthetic'")
@@ -19,6 +20,26 @@ function harness({ fails = false, token = 'synthetic-token' } = {}) {
   vm.runInNewContext(source, context)
   return { ...context.api, workers, messages, storage }
 }
+
+test('旧账号票据返回时跳过旧 Worker，新 Worker 仅收到新票据', async () => {
+  const grants = []
+  const h = harness({ request: (config) => new Promise(resolve => grants.push({ config, resolve })) })
+  h.initWs()
+  const first = h.workers[0]
+  assert.equal(first.command.data.wsUrl, 'ws://synthetic.invalid/ws/')
+  const stale = first.onmessage({ data: { type: 'ticket-required', attemptId: 1 } })
+  h.storage.set('token', 'another-user')
+  h.initWs()
+  const second = h.workers[1]
+  const fresh = second.onmessage({ data: { type: 'ticket-required', attemptId: 1 } })
+  assert.ok(grants[0].config.signal.aborted)
+  grants[0].resolve({ data: { ticket: 'old-ticket' } })
+  grants[1].resolve({ data: { ticket: 'new-ticket' } })
+  await Promise.all([stale, fresh])
+  assert.equal(first.command.type, 'close')
+  assert.equal(second.command.type, 'ticket')
+  assert.equal(second.command.ticket, 'new-ticket')
+})
 
 test('重复初始化复用 Worker，更换凭据销毁旧 Worker 并忽略旧消息', () => {
   const h = harness()

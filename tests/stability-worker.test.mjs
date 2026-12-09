@@ -6,7 +6,7 @@ import vm from 'node:vm'
 const source = fs.readFileSync(new URL('../easymall-front-web/src/utils/worker/websocket.worker.js', import.meta.url), 'utf8')
 
 // 执行真实 Worker，替换浏览器传输和时钟，不连接后端、不等待真实退避时间。
-function harness({ constructorFails = false } = {}) {
+function harness({ constructorFails = false, autoTicket = true } = {}) {
   const sockets = [], messages = [], timers = new Map(), intervals = new Map()
   let id = 0, attempts = 0
   class Socket {
@@ -23,16 +23,38 @@ function harness({ constructorFails = false } = {}) {
     send(value) { this.sent = value }
     open() { this.readyState = Socket.OPEN; this.onopen?.() }
   }
-  const context = { WebSocket: Socket, self: { postMessage: data => messages.push(data) }, console: { log() {}, error() {}, warn() {} },
+  const context = { WebSocket: Socket, URL, self: { postMessage(data) {
+    messages.push(data)
+    if (autoTicket && data.type === 'ticket-required') sendTicket(data.attemptId)
+  } }, console: { log() {}, error() {}, warn() {} },
     setTimeout(fn, delay) { const key = ++id; timers.set(key, { fn, delay }); return key },
     clearTimeout(key) { timers.delete(key) },
     setInterval(fn, delay) { const key = ++id; intervals.set(key, { fn, delay }); return key },
     clearInterval(key) { intervals.delete(key) } }
+  const sendTicket = (attemptId) => context.self.onmessage({
+    data: { type: 'ticket', attemptId, ticket: String(attemptId).padStart(43, 'a') },
+  })
   vm.runInNewContext(source, context)
   return { sockets, messages, timers, intervals, get attempts() { return attempts },
-    send(type, wsUrl = 'ws://synthetic.invalid/ws/synthetic-token') { context.self.onmessage({ data: { type, data: { wsUrl } } }) },
+    sendTicket,
+    send(type, wsUrl = 'ws://synthetic.invalid/ws/') { context.self.onmessage({ data: { type, data: { wsUrl } } }) },
     tick() { const [key, value] = timers.entries().next().value; timers.delete(key); value.fn(); return value.delay } }
 }
+
+test('每轮连接索取新票据，上一轮迟到的票据无法打开连接', () => {
+  const h = harness({ autoTicket: false })
+  h.send('init')
+  const first = h.messages.at(-1).attemptId
+  assert.equal(h.sockets.length, 0)
+  h.tick()
+  h.tick()
+  const second = h.messages.at(-1).attemptId
+  assert.notEqual(first, second)
+  h.sendTicket(first)
+  assert.equal(h.sockets.length, 0)
+  h.sendTicket(second)
+  assert.equal(new URL(h.sockets[0].url).searchParams.get('ticket'), String(second).padStart(43, 'a'))
+})
 
 test('构造失败释放连接状态并安排重试', () => {
   const h = harness({ constructorFails: true })

@@ -94,6 +94,7 @@ const request = async (config = {}) => {
             headers: { ...(json ? { 'Content-Type': 'application/json' } : {}),
                 'X-Requested-With': 'XMLHttpRequest', 'token': token },
             responseType,
+            signal: config.signal,
             onUploadProgress: config.uploadProgressCallback,
         };
         const response = isGet

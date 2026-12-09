@@ -2,6 +2,7 @@
 import { createRequire } from 'node:module'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
+import { randomBytes } from 'node:crypto'
 
 const project = fileURLToPath(new URL('../easymall-front-web/', import.meta.url))
 const require = createRequire(path.join(project, 'package.json'))
@@ -10,8 +11,10 @@ const { default: vue } = await import(pathToFileURL(require.resolve('@vitejs/plu
 const { WebSocketServer } = require('ws')
 const port = 16070
 const clients = new Set()
+const tickets = new Set()
 const stats = { attempts: 0, active: 0, sentRequests: 0, online: true }
 const user = { token: 'synthetic-browser-token', userId: 'STEP07', nickName: '隔离测试用户', avatar: null }
+const conversationId = '7c70c6c0-a9da-4f6f-a2d3-9e87fdd81e2c'
 const json = (res, data, status = 200) => { res.statusCode = status; res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(data)) }
 const panel = `<aside style="position:fixed;bottom:0;left:0;right:0;z-index:9999;background:#fff;border-top:2px solid #555;padding:8px;font:13px sans-serif">
 步骤07隔离验收（模拟接口）
@@ -51,15 +54,25 @@ const server = await createServer({ root: project, configFile: false,
         if (route === '/account/login') return json(res, { code: 200, data: user })
         if (route === '/account/checkCode') return json(res, { code: 200, data: { checkCodeKey: 'synthetic-code', checkCode: 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="100" height="40"><text x="4" y="25">TEST</text></svg>') } })
         if (route === '/account/logout') return json(res, { code: 200, data: null })
+        if (route === '/agent/ws-ticket') {
+          if (req.headers.token !== user.token) return json(res, { code: 901, data: null })
+          const ticket = randomBytes(32).toString('base64url')
+          tickets.add(ticket)
+          setTimeout(() => tickets.delete(ticket), 30000).unref()
+          return json(res, { code: 200, data: { ticket, expiresInSeconds: 30 } })
+        }
+        if (route === '/agent/conversations') {
+          return json(res, { code: 200, data: [{ conversationId, title: '连接测试', archived: false }] })
+        }
         if (route === '/agent/sendMessage') {
           stats.sentRequests++
           setTimeout(() => {
             for (const client of clients) {
-              client.send(JSON.stringify({ messageId: '1', outPutType: 0, assistantMessage: '隔离测试回复：连接和消息接收正常。' }))
-              client.send(JSON.stringify({ messageId: '1', outPutType: 1 }))
+              client.send(JSON.stringify({ conversationId, messageId: '1', outPutType: 0, assistantMessage: '隔离测试回复：连接和消息接收正常。' }))
+              client.send(JSON.stringify({ conversationId, messageId: '1', outPutType: 1 }))
             }
           }, 300)
-          return json(res, { code: 200, data: { messageId: '1', userMessage: '连接测试', assistantMessage: '', status: 1 } })
+          return json(res, { code: 200, data: { conversationId, messageId: '1', userMessage: '连接测试', assistantMessage: '', status: 1 } })
         }
         if (route === '/product/loadCategory' || route === '/product/loadCommendProduct') return json(res, { code: 200, data: [] })
         return json(res, { code: 200, data: { list: [], pageNo: 1, pageTotal: 0, totalCount: 0 } })
@@ -71,7 +84,7 @@ const wss = new WebSocketServer({ noServer: true })
 server.httpServer.on('upgrade', (req, socket, head) => {
   if (!req.url?.startsWith('/ws/')) return
   stats.attempts++
-  if (!stats.online) return socket.destroy()
+  if (!stats.online || !tickets.delete(new URL(req.url, 'http://localhost').searchParams.get('ticket'))) return socket.destroy()
   wss.handleUpgrade(req, socket, head, client => {
     clients.add(client); stats.active = clients.size
     client.on('close', () => { clients.delete(client); stats.active = clients.size })
