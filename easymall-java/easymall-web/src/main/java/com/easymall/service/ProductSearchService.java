@@ -163,13 +163,22 @@ public class ProductSearchService {
         List<SkuKey> fused = fuse(keyword, vector, shoppingSearchProperties.getRrfConstant());
         // 将融合后的 SkuKey 列表转换为 ProductMatch 列表
         List<ProductMatch> ranked = new ArrayList<>(fused.stream().map(bySku::get).toList());
-        // 获取融合后所有的商品 ID 集合
-        Set<String> scoredProducts = fused.stream().map(SkuKey::productId).collect(Collectors.toSet());
-        // 历史引用用于补全候选，例如向量漏掉旧鱼竿时仍能核对新预算。两路都没给过它名次时，将它放在融合候选之后。
-        for (String id : prior) {
-            List<ProductMatch> matches = byProduct.get(id);
-            if (!scoredProducts.contains(id) && matches != null) {
-                ranked.add(matches.getFirst());
+        //判断是否有限制价格
+        if (requirement.hasPriceConstraint()) {
+            // 每路的 SKU 配额只用于 RRF。保留融合结果的顺序，再补入同样通过校验的预算内规格。
+            // 例如召回只命中了 3.6 米鱼竿，也可补上该候选商品有货且同样低于 20 元的 3.9 米 SKU。
+            Set<SkuKey> rankedSkus = new LinkedHashSet<>(fused);
+            // 补入同样通过校验的预算内规格
+            checked.stream().filter(match -> rankedSkus.add(SkuKey.of(match))).forEach(ranked::add);
+        } else {
+            // 如果没有限制价格，获取到所有融合后的商品 ID 列表
+            Set<String> scoredProducts = fused.stream().map(SkuKey::productId).collect(Collectors.toSet());
+            // 历史商品仍可补全候选。普通推荐每件商品取一条合格 SKU。
+            for (String id : prior) {
+                List<ProductMatch> matches = byProduct.get(id);
+                if (!scoredProducts.contains(id) && matches != null) {
+                    ranked.add(matches.getFirst());
+                }
             }
         }
         // 如果没有召回任何商品且没有明确指定商品，则从商品目录中获取候选商品 ID 列表，并过滤掉已召回的商品 ID 列表，然后批量校验商品事实，最后添加到召回结果中
@@ -178,7 +187,9 @@ public class ProductSearchService {
             List<String> catalog = productFactService.catalogCandidateIds(requirement.category()).orElseGet(List::of)
                     .stream().filter(id -> !candidateIds.contains(id)).toList();
             // 明确的商城分类可以补充候选。新候选走与上面相同的发布状态和 SKU 校验。
-            ranked.addAll(productFactService.match(ragDataTask.publishedProductReferences(catalog), requirement));
+            List<String> publishedCatalog = ragDataTask.publishedProductReferences(catalog);
+            ranked.addAll(requirement.hasPriceConstraint() ? productFactService.matchSkus(publishedCatalog, requirement)
+                    : productFactService.match(publishedCatalog, requirement));
         }
         // 过滤掉没有召回的商品 ID 列表
         List<String> filtered = candidateIds.stream().filter(id -> !byProduct.containsKey(id)).toList();
@@ -238,6 +249,12 @@ public class ProductSearchService {
                 .toList();
     }
 
+    /**
+     * 将召回结果转换为商品卡片列表。
+     * @param ranked 召回结果
+     * @param requirement 需求
+     * @return 商品卡片列表
+     */
     private static List<RecommendationResult> cards(List<ProductMatch> ranked, ShoppingRequirement requirement) {
         // 优先保留支撑用户用途与偏好最多的候选。「便携」能支撑轻便偏好，额外写有「适合出差」的商品更贴合双重需求。
         // 所有项的依据数量相同时，按融合顺序出卡。
@@ -247,9 +264,14 @@ public class ProductSearchService {
             // 用户明确要求按价格排序时，按通过 SKU 校验的实价走升序。
             selected = selected.sorted(Comparator.comparing(match -> match.card().price()));
         }
+        // 如果有限制价格，则返回所有召回结果
+        if (requirement.hasPriceConstraint()) {
+            // 这些卡片已按商品 ID 和 SKU 标识去重。预算查询允许同一商品的不同规格各自出卡。
+            return selected.map(ProductMatch::card).toList();
+        }
         var uniqueProducts = new LinkedHashMap<String, RecommendationResult>();
-        selected.map(ProductMatch::card)
-                .forEach(card -> uniqueProducts.putIfAbsent(card.productId(), card));
+        // 保留通过校验的商品
+        selected.map(ProductMatch::card).forEach(card -> uniqueProducts.putIfAbsent(card.productId(), card));
         return List.copyOf(uniqueProducts.values());
     }
 

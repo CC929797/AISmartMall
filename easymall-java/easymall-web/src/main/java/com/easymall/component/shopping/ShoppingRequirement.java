@@ -33,12 +33,17 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
                 List.of(), List.of(), null, List.of(), false, null);
     }
 
+    /** 用户给出了价格边界，需要保留候选商品中符合预算的不同 SKU 供选择。 */
+    public boolean hasPriceConstraint() {
+        return minPrice != null || maxPrice != null;
+    }
+
     /**
      * 是否含有需要在同一 SKU 上一起核对的价格、库存或具体规格条件。
      * 多个文本规格中任意一项存在，就需要检查候选的 SKU。品类由商品级校验处理。
      */
     public boolean hasSkuConstraints() {
-        return minPrice != null || maxPrice != null || inStock || !measurements.isEmpty() || !attributes.isEmpty();
+        return hasPriceConstraint() || inStock || !measurements.isEmpty() || !attributes.isEmpty();
     }
 
     /**

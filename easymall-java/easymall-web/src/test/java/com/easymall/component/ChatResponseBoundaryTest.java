@@ -37,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.springframework.ai.chat.client.ChatClient;
@@ -97,8 +98,9 @@ class ChatResponseBoundaryTest {
         ReflectionTestUtils.setField(component, "productFacts", factService);
         // 原来的一组边界用例继续验证向量模式。混合用例显式选择另一种模式，并复用同一套事实校验。
         shoppingSearch.setRetrievalMode(RetrievalMode.VECTOR);
-        ReflectionTestUtils.setField(component, "shoppingSearch", shoppingSearch);
-        ReflectionTestUtils.setField(component, "productSearch", new ProductSearchService(keywords, vectors, rag, factService, shoppingSearch));
+        ReflectionTestUtils.setField(component, null, shoppingSearch, ShoppingSearchProperties.class);
+        ReflectionTestUtils.setField(component, null,
+                new ProductSearchService(keywords, vectors, rag, factService, shoppingSearch), ProductSearchService.class);
         ReflectionTestUtils.setField(component, "orderInfoService", orders);
         when(client.prompt()).thenReturn(request);
         when(request.call()).thenReturn(call);
@@ -556,10 +558,13 @@ class ChatResponseBoundaryTest {
 
     @ParameterizedTest
     @CsvSource(value = {
-            "找2.7米、35元以内、有货的鲫鱼竿|true",
-            "只找2.7米的鲫鱼竿，30元以内，还要有货。|false"
+            "VECTOR|找2.7米、35元以内、有货的鲫鱼竿|true",
+            "HYBRID|找2.7米、35元以内、有货的鲫鱼竿|true",
+            "VECTOR|只找2.7米的鲫鱼竿，30元以内，还要有货。|false",
+            "HYBRID|只找2.7米的鲫鱼竿，30元以内，还要有货。|false"
     }, delimiter = '|')
-    void realCatalogCombinationUsesLengthBudgetAndStockFromSameSku(String question, boolean hasMatch) {
+    void realCatalogCombinationUsesLengthBudgetAndStockFromSameSku(RetrievalMode mode, String question, boolean hasMatch) {
+        shoppingSearch.setRetrievalMode(mode);
         message.setUserMessage(question);
         when(call.content()).thenReturn("""
                 [{"intent":"PRODUCT_SEARCH","shopping":[{"category":"鱼竿","property":{"name":"长度","value":"2.7米"}}]}]
@@ -579,6 +584,57 @@ class ChatResponseBoundaryTest {
             assertThat(answer.text()).isEqualTo("[]");
         }
         verify(call).content();
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void budgetSearchDisplaysSeveralEligibleSkusOfTheSameProduct(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        shoppingSearch.setSkuPerProduct(1);
+        message.setUserMessage("找35元以内、有货的鱼竿");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("ROD"));
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT)))
+                .thenReturn(List.of(new Document("只命中 3.6 米", Map.of("productId", "ROD", "skuHash", "ROD36"))));
+        prepareCatalogRod();
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        // RRF 的每商品配额仅影响融合。五个预算内规格都可展示，历史仍只有一个商品引用。
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
+        assertThat(answer.text()).contains("ROD36", "ROD39", "ROD45", "ROD48", "ROD27")
+                .doesNotContain("ROD_SOLD_OUT", "ROD_TOO_EXPENSIVE");
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void priceRangeChecksBothBoundsForEachDisplayedSku(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        message.setUserMessage("找19元到23元有货的鱼竿");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        retrieved("ROD");
+        prepareCatalogRod();
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
+        assertThat(answer.text()).contains("ROD39", "ROD45").doesNotContain("ROD36", "ROD48", "ROD27");
+    }
+
+    @Test
+    void semanticSelectionExpandsTheCheckedSkusAfterChoosingAProduct() {
+        message.setUserMessage("找适合入门的20元以内有货的鱼竿");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"purpose\":\"入门\"}}",
+                "[{\"productId\":\"ROD\"},{\"productId\":\"ROD\"},{\"productId\":\"OUTSIDE\"}]");
+        retrieved("ROD");
+        prepareCatalogRod();
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
+        assertThat(answer.text()).contains("ROD36", "ROD39").doesNotContain("OUTSIDE", "ROD_SOLD_OUT", "ROD45");
+        verify(call, times(2)).content();
     }
 
     @ParameterizedTest
@@ -674,8 +730,14 @@ class ChatResponseBoundaryTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"太贵了，换成20元以内、有货的鱼竿", "太贵了，想换成20块钱以内的"})
-    void loweringTheBudgetRechecksOtherSkusOfThePreviousProductEvenWhenRecallMissesIt(String question) {
+    @CsvSource(value = {
+            "VECTOR|太贵了，换成20元以内、有货的鱼竿",
+            "HYBRID|太贵了，换成20元以内、有货的鱼竿",
+            "VECTOR|太贵了，想换成20块钱以内的",
+            "HYBRID|太贵了，想换成20块钱以内的"
+    }, delimiter = '|')
+    void loweringTheBudgetRechecksOtherSkusOfThePreviousProductEvenWhenRecallMissesIt(RetrievalMode mode, String question) {
+        shoppingSearch.setRetrievalMode(mode);
         message.setUserMessage(question);
         when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"purpose\":\"太贵了\"}}");
         when(messages.findListByParam(any())).thenReturn(List.of(round("找2.7米的鲫鱼竿", "上一张卡片", "product_search", "[\"ROD\"]")));
@@ -685,7 +747,12 @@ class ChatResponseBoundaryTest {
 
         ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
 
-        assertThat(answer.text()).contains("ROD36", "3.6米", "\"price\":18.16").doesNotContain("ROD27");
+        assertThat(answer.text()).contains("ROD36", "3.6米", "\"price\":18.16", "ROD39", "3.9米", "\"price\":19.50")
+                .doesNotContain("ROD27", "ROD45");
+        if (question.contains("有货")) {
+            assertThat(answer.text()).doesNotContain("ROD_SOLD_OUT");
+        }
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
         verify(rag).publishedProductReferences(List.of("ROD"));
         verify(call).content();
     }
@@ -745,10 +812,14 @@ class ChatResponseBoundaryTest {
     private void prepareCatalogRod() {
         when(products.findListByParam(any())).thenReturn(List.of(product("ROD", "鲫鱼竿", "")));
         when(skus.findListByParam(any())).thenReturn(List.of(sku("ROD", "ROD27", "32.50", 339),
-                sku("ROD", "ROD36", "18.16", 187), sku("ROD", "ROD39", "19.50", 239)));
+                sku("ROD", "ROD36", "18.16", 187), sku("ROD", "ROD39", "19.50", 239),
+                sku("ROD", "ROD45", "22.75", 400), sku("ROD", "ROD48", "29.25", 14),
+                sku("ROD", "ROD_SOLD_OUT", "17.00", 0), sku("ROD", "ROD_TOO_EXPENSIVE", "35.01", 20)));
         when(properties.selectList(any())).thenReturn(List.of(specification("ROD", "ROD27", "颜色分类", "37调【轻细手感】2.7米无涂装仅重11克"),
                 specification("ROD", "ROD36", "颜色分类", "37调【轻细手感】3.6米仅重21克"),
-                specification("ROD", "ROD39", "颜色分类", "37调【轻细手感】3.9米仅重26克")));
+                specification("ROD", "ROD39", "颜色分类", "37调【轻细手感】3.9米仅重26克"),
+                specification("ROD", "ROD45", "颜色分类", "37调【轻细手感】4.5米仅重44克"),
+                specification("ROD", "ROD48", "颜色分类", "37调【轻细手感】4.8米仅重47克")));
     }
 
     @Test

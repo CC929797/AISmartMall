@@ -2,7 +2,12 @@
   <div class="product-panel">
     <div class="product-panel-title">以下是为你推荐的商品</div>
     <div class="product-list">
-      <ProductGridItem v-for="item in data" :key="item.productId" :data="item" part-type="recommendation" />
+      <ProductGridItem
+        v-for="item in data"
+        :key="`${item.productId}:${item.propertyValueIdHash ?? ''}`"
+        :data="item"
+        part-type="recommendation"
+      />
     </div>
     <div v-if="data.length == 0" class="no-product">
       <NoData msg="未找到符合当前条件的商品，可以调整预算或规格后再试。"></NoData>

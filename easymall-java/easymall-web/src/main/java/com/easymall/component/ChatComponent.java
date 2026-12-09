@@ -54,13 +54,13 @@ import reactor.core.publisher.Mono;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
-import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 
@@ -368,8 +368,10 @@ public class ChatComponent {
      * @return 含有通过校验的 SKU 的商品列表
      */
     private List<ProductMatch> matchProducts(List<String> retrieved, List<String> prior, ShoppingRequirement requirement) {
+        // 把之前检索过的候选商品 ID 与本轮检索的候选商品 ID 合并
         List<String> candidateIds = withPriorCandidates(retrieved, prior);
-        List<ProductMatch> matches = productFacts.match(candidateIds, requirement);
+        // 对合并后的候选商品 ID 进行校验
+        List<ProductMatch> matches = matchProductCards(candidateIds, requirement);
         if (!matches.isEmpty() || !ProductFactService.isClothingAlias(requirement.category())) {
             return matches;
         }
@@ -377,7 +379,16 @@ public class ChatComponent {
         List<String> additional = productFacts.catalogCandidateIds(requirement.category()).orElseGet(List::of).stream()
                 .filter(id -> !candidateIds.contains(id)).toList();
         // 目录补入的商品同样通过发布状态校验，然后用 MySQL 的当前数据逐条核对 SKU。
-        return productFacts.match(ragDataTask.publishedProductReferences(additional), requirement);
+        return matchProductCards(ragDataTask.publishedProductReferences(additional), requirement);
+    }
+
+    /**
+     * 向量模式按预算展示通过全部硬条件的各条 SKU，其他请求仍每件商品取一条规格。
+     */
+    private List<ProductMatch> matchProductCards(List<String> candidateIds, ShoppingRequirement requirement) {
+        // 按预算匹配 SKU
+        return requirement.hasPriceConstraint() ? productFacts.matchSkus(candidateIds, requirement)
+                : productFacts.match(candidateIds, requirement);
     }
 
     /**
@@ -463,16 +474,17 @@ public class ChatComponent {
      */
     private List<RecommendationResult> selectProducts(List<Document> documents, List<RecommendationResult> eligible,
                                                        String question) {
-        // 转换为 Map，key为商品ID
-        Map<String, RecommendationResult> allowed = eligible.stream()
-                .collect(Collectors.toMap(RecommendationResult::productId, Function.identity()));
+        // 模型仍按商品 ID 判断相关性。每个 ID 对应所有已通过校验的卡片，便于选择后恢复不同的 SKU。
+        Map<String, List<RecommendationResult>> allowed = eligible.stream()
+                .collect(Collectors.groupingBy(RecommendationResult::productId, LinkedHashMap::new, Collectors.toList()));
         // 过滤相似搜索出的document
         var evidence = documents.stream().filter(document -> {
             String id = productId(document);
             return id != null && allowed.containsKey(id);
         }).collect(Collectors.toMap(ChatComponent::productId, Document::getText, (first, next) -> first));
         // 构建候选商品列表
-        var candidates = eligible.stream().map(card -> Map.of("productId", card.productId(), "productName", card.productName(),
+        var candidates = allowed.values().stream().map(List::getFirst)
+                .map(card -> Map.of("productId", card.productId(), "productName", card.productName(),
                 "price", card.price(), "inStock", card.stock() != null && card.stock() > 0, "specifications", card.specifications(),
                 "description", evidence.getOrDefault(card.productId(), ""))).toList();
         //获取提示词
@@ -488,8 +500,9 @@ public class ChatComponent {
                 || candidate.productId() == null || candidate.productId().isBlank())) {
             throw new AnswerException("INVALID_PRODUCT_RESPONSE", null);
         }
-        //获取到选择的商品的ID，然后由所选择的商品ID从Map<String, RecommendationResult> allowed中获取对应的RecommendationResult，过滤不为null后返回
-        return selected.stream().map(ProductCandidate::productId).distinct().map(allowed::get).filter(Objects::nonNull).toList();
+        // 只接收候选集合中的商品 ID，按模型选择顺序展开该商品的已校验 SKU。
+        return selected.stream().map(ProductCandidate::productId).distinct()
+                .flatMap(id -> allowed.getOrDefault(id, List.of()).stream()).toList();
     }
 
     /**
@@ -499,7 +512,8 @@ public class ChatComponent {
      */
     private static Answer productAnswer(List<RecommendationResult> results) {
         List<RecommendationResult> cards = results.stream().limit(RECOMMENDATION_LIMIT).toList();
-        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, cards, cards.stream().map(RecommendationResult::productId).toList());
+        // 卡片可按 SKU 分开，历史里的商品引用仍按商品去重，避免同一款的多个规格触发「你指哪款」。
+        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, cards, cards.stream().map(RecommendationResult::productId).distinct().toList());
     }
 
     /**
