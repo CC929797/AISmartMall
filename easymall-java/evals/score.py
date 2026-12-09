@@ -71,13 +71,24 @@ def evaluate(output, dataset_path, fixture_path):
     scores = defaultdict(list)
     rows = []
 
-    def decode_retrieval(trace):
+    def decode_retrieval(trace, rankings=()):
         def candidates(side, key, lookup):
             return distinct(lookup.get(str(value[key]), str(value[key])) for search in trace for value in search[side] if value[key] is not None)
-        return {'rawProducts': candidates('raw', 'productId', products),
-                'visibleProducts': candidates('visible', 'productId', products),
-                'visibleSkus': candidates('visible', 'skuHash', sku_keys),
-                'visibleFaqs': candidates('visible', 'questionId', faq_keys)}
+        decoded = {'rawProducts': candidates('raw', 'productId', products),
+                   'visibleProducts': candidates('visible', 'productId', products),
+                   'visibleSkus': candidates('visible', 'skuHash', sku_keys),
+                   'visibleFaqs': candidates('visible', 'questionId', faq_keys)}
+        if rankings:
+            # 步骤 19 两种模式使用同一事实校验。按有效 SKU 序列统计 Recall，而非直接混用商品与 SKU 文档名次。
+            ranked = rankings[-1]
+            decoded['rawProducts'] = distinct(decoded['rawProducts'] + [
+                products.get(key, key) for key in ranked['keywordProducts']])
+            decoded['visibleProducts'] = distinct(products.get(key['productId'], key['productId'])
+                                                  for key in ranked['eligibleRanks'])
+            decoded['visibleSkus'] = distinct(sku_keys.get(key['skuHash'], key['skuHash'])
+                                              for key in ranked['eligibleRanks'])
+            decoded['rankings'] = ranked
+        return decoded
 
     for case_id, case in cases.items():
         for lane in meta['suites']:
@@ -102,9 +113,9 @@ def evaluate(output, dataset_path, fixture_path):
                     row['failures'].append(reason)
 
             if lane == 'retrieval':
-                trace = decode_retrieval(record.get('retrieval', []))
+                trace = decode_retrieval(record.get('retrieval', []), record.get('rankings', []))
                 row.update(trace)
-                if 'retrieval' not in record or not record['retrieval']:
+                if not record.get('retrieval') and not record.get('rankings'):
                     check('retrievalRecorded', False, '未取得实际召回记录')
                 if relevant:
                     value = recall(relevant, trace['visibleProducts'], 5)
@@ -126,7 +137,7 @@ def evaluate(output, dataset_path, fixture_path):
             else:
                 turn = record['turns'][-1]
                 duration = turn.get('durationMs')
-                row.update(decode_retrieval(turn.get('retrieval', [])))
+                row.update(decode_retrieval(turn.get('retrieval', []), turn.get('rankings', [])))
                 row.update({'status': turn.get('status'), 'errorCode': turn.get('errorCode'), 'bizType': turn.get('bizType'),
                             'messageId': turn.get('messageId'), 'durationMs': duration})
                 trace = model_by_turn[case_id, lane, len(case['turns']) - 1]
@@ -274,8 +285,10 @@ def evaluate(output, dataset_path, fixture_path):
     summary = {lane: dict(Counter(row['result'] for row in rows if row['lane'] == lane)) for lane in meta['suites']}
     result = {'summary': summary, 'metrics': metrics, 'cases': rows}
     (output / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-    lines = ['# 步骤 17 AI 基线评测', '',
-             f"本轮使用{'真实模型' if meta['mode'] == 'real' else '固定 Mock，结果仅用于验证评测流程'}。",
+    strategy = meta.get('retrievalMode')
+    title = f'# 步骤 19 商品召回对照评测（{strategy}）' if strategy else '# 步骤 17 AI 基线评测'
+    lines = [title, '',
+             f"本轮使用{'真实模型' if meta['mode'] == 'real' else '固定 Mock，结果用于本地回归'}。",
              f"运行 `{meta['runId']}`，共选择 {len(cases)} 条用例，代码版本 `{meta['codeRevision']}`。",
              f"对话模型 `{meta['chatModel']}`，向量模型 `{meta['embeddingModel']}`，并发 {meta['concurrency']}。",
              f"隔离 MySQL `{meta['database']}`，测试索引 `{meta['vectorIndex']}`。",

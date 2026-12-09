@@ -16,14 +16,17 @@ import com.easymall.utils.JsonUtils;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.elasticsearch.client.elc.NativeQuery;
 import org.springframework.data.elasticsearch.core.ElasticsearchOperations;
 import org.springframework.data.elasticsearch.core.IndexOperations;
 import org.springframework.data.elasticsearch.core.SearchHit;
 import org.springframework.data.elasticsearch.core.SearchHits;
 import org.springframework.data.elasticsearch.core.document.Document;
+import org.springframework.data.elasticsearch.core.mapping.IndexCoordinates;
 import org.springframework.data.elasticsearch.core.query.Criteria;
 import org.springframework.data.elasticsearch.core.query.CriteriaQuery;
 import org.springframework.data.elasticsearch.core.query.ScriptType;
@@ -47,6 +50,9 @@ public class EsSearchComponent {
     private ProductInfoMapper<ProductInfo,ProductInfoQuery> productInfoMapper;
     @Resource
     private SearchSyncService searchSyncService;
+    // 正常导购复用商城索引。隔离评测可把查询指向只包含本轮样本的关键词索引。
+    @Value("${ai.shopping.keyword-index:easymall-index}")
+    private String shoppingKeywordIndex = "easymall-index";
 
     @PostConstruct
     public void createIndexWithIK() {
@@ -78,6 +84,39 @@ public class EsSearchComponent {
         }catch (Exception e) {
             log.error("创建索引失败，异常类型={}", e.getClass().getSimpleName());
         }
+    }
+
+    /**
+     * 为导购执行限量的全文相关性查询。沿用现有商品索引和名称分词，短语匹配比一般分词匹配权重更高。
+     * 商品名称为空的下架占位文档不参与打分。分数相同的命中按商品 ID 排列，便于对照评测。
+     *
+     * @param terms 已从用户问句核对的型号、品牌、品类或明确商品词
+     * @param limit 本次最多读取的商品命中数
+     * @return 通过在售状态及关键词索引版本校验的候选 ID，保留 ES 的相关性顺序
+     */
+    public List<String> retrieveForShopping(List<String> terms, int limit) {
+        if (terms.isEmpty()) {
+            return List.of();
+        }
+        // 构建查询条件
+        NativeQuery query = NativeQuery.builder()
+                .withQuery(q -> q.bool(b -> {
+                    for (String term : terms) {
+                        b.should(s -> s.matchPhrase(p -> p.field("productName").query(term).boost(3.0f)));
+                        b.should(s -> s.match(m -> m.field("productName").query(term)));
+                    }
+                    return b.minimumShouldMatch("1");
+                }))
+                .withPageable(PageRequest.of(0, limit,
+                        Sort.by(Sort.Order.desc("_score"), Sort.Order.asc("productId"))))
+                .build();
+        // 执行查询
+        List<ProductInfoDTO> hits = elasticsearchOperations.search(query, ProductInfoDTO.class,
+                        IndexCoordinates.of(shoppingKeywordIndex)).getSearchHits()
+                .stream().map(SearchHit::getContent).toList();
+
+        // 复用关键词索引自己的版本校验。异常向导购执行层传播，以区分服务失败和确实无命中。
+        return visibleProducts(hits).stream().map(ProductInfoDTO::getProductId).distinct().toList();
     }
 
     /**
@@ -212,21 +251,28 @@ public class EsSearchComponent {
         }
     }
 
-    /** 仅返回 MySQL 当前可售且版本已发布的商品。索引更新期间，本页可能暂时不足一页。 */
+    /**
+     * 仅返回 MySQL 当前可售且版本已发布的商品。索引更新期间，本页可能暂时不足一页。
+     */
     private List<ProductInfoDTO> visibleProducts(List<ProductInfoDTO> hits) {
         if (hits.isEmpty()) {
             return hits;
         }
+        // 获取查询到的所有商品 ID
         List<String> keys = hits.stream().map(ProductInfoDTO::getProductId).filter(java.util.Objects::nonNull).distinct().toList();
         if (keys.isEmpty()) {
             return List.of();
         }
+        //构建查询商品的条件
         ProductInfoQuery active = new ProductInfoQuery();
         active.setProductIdList(keys);
         active.setStatus(ProductStatusEnum.ON_SALE.getStatus());
+        //查询商品并获取他们的商品ID
         Set<String> visible = productInfoMapper.selectList(active).stream()
                 .map(ProductInfo::getProductId).collect(Collectors.toSet());
+        // 获取商品的版本同步状态
         Map<String, SearchSyncState> states = searchSyncService.states(SearchSyncService.PRODUCT_SEARCH, keys);
+        // 过滤出在售且版本已发布的商品
         return hits.stream().filter(hit -> {
             SearchSyncState state = states.get(hit.getProductId());
             // 兼容未迁移的在售旧文档。进入版本化同步后，只放行当前已完整发布的新文档。

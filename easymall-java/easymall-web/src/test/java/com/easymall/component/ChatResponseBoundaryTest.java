@@ -1,8 +1,11 @@
 package com.easymall.component;
 
+import com.easymall.commonent.EsSearchComponent;
 import com.easymall.commonent.RedisComponent;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.configuration.AiExecutionProperties;
+import com.easymall.configuration.ShoppingSearchProperties;
+import com.easymall.configuration.ShoppingSearchProperties.RetrievalMode;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.enums.ProductStatusEnum;
@@ -24,6 +27,7 @@ import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.OrderInfoService;
 import com.easymall.service.ProductFactService;
 import com.easymall.service.ProductInfoService;
+import com.easymall.service.ProductSearchService;
 import com.easymall.service.ProductSkuService;
 import com.easymall.service.SysCategoryService;
 import com.easymall.task.RagDataTask;
@@ -64,6 +68,7 @@ class ChatResponseBoundaryTest {
     private final ChatClient.StreamResponseSpec stream = mock(ChatClient.StreamResponseSpec.class);
     private final AgentMessageService messages = mock(AgentMessageService.class);
     private final VectorStore vectors = mock(VectorStore.class);
+    private final EsSearchComponent keywords = mock(EsSearchComponent.class);
     private final RagDataTask rag = mock(RagDataTask.class);
     private final ProductInfoService products = mock(ProductInfoService.class);
     private final ProductSkuService skus = mock(ProductSkuService.class);
@@ -75,6 +80,7 @@ class ChatResponseBoundaryTest {
     private final Execution execution = mock(Execution.class);
     private final AiConversationService conversations = mock(AiConversationService.class);
     private final AiExecutionProperties limits = new AiExecutionProperties();
+    private final ShoppingSearchProperties shoppingSearch = new ShoppingSearchProperties();
     private final AiStageRunner stages = new AiStageRunner(conversations, limits);
 
     @BeforeEach
@@ -87,7 +93,12 @@ class ChatResponseBoundaryTest {
         ReflectionTestUtils.setField(component, "historyContext", new AiHistoryContext(messages, products, orders, 2048));
         ReflectionTestUtils.setField(component, "vectorStore", vectors);
         ReflectionTestUtils.setField(component, "ragDataTask", rag);
-        ReflectionTestUtils.setField(component, "productFacts", new ProductFactService(products, skus, properties, categories));
+        ProductFactService factService = new ProductFactService(products, skus, properties, categories);
+        ReflectionTestUtils.setField(component, "productFacts", factService);
+        // 原来的一组边界用例继续验证向量模式。混合用例显式选择另一种模式，并复用同一套事实校验。
+        shoppingSearch.setRetrievalMode(RetrievalMode.VECTOR);
+        ReflectionTestUtils.setField(component, "shoppingSearch", shoppingSearch);
+        ReflectionTestUtils.setField(component, "productSearch", new ProductSearchService(keywords, vectors, rag, factService, shoppingSearch));
         ReflectionTestUtils.setField(component, "orderInfoService", orders);
         when(client.prompt()).thenReturn(request);
         when(request.call()).thenReturn(call);
@@ -124,6 +135,62 @@ class ChatResponseBoundaryTest {
         assertThat(answer.text()).isEqualTo("[]");
         verify(call).content();
         verifyNoInteractions(products);
+    }
+
+    @Test
+    void hybridRecoversTheExactModelFromKeywordsWhenVectorMissesIt() {
+        shoppingSearch.setRetrievalMode(RetrievalMode.HYBRID);
+        message.setUserMessage("找 Dev14 笔记本");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"data\":\"Dev14\"}");
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("TARGET", "OTHER"));
+        retrieved("OTHER");
+        when(products.findListByParam(any())).thenReturn(List.of(product("OTHER", "星桥 Dev140 笔记本", ""),
+                product("TARGET", "星桥 Dev14 笔记本", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("TARGET", "DEV14", "4699", 2)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"TARGET\"]");
+        assertThat(answer.text()).contains("DEV14", "\"price\":4699");
+        verify(keywords).retrieveForShopping(argThat(terms -> terms.contains("dev14")), anyInt());
+        verify(call).content();
+    }
+
+    @Test
+    void hybridKeepsTravelRecommendationsSupportedByProductFacts() {
+        shoppingSearch.setRetrievalMode(RetrievalMode.HYBRID);
+        message.setUserMessage("出差每天背电脑，推荐一台轻便笔记本。");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"shopping\":{\"purpose\":\"出差\"}}");
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("DUO", "AIR"));
+        retrieved("DUO", "AIR");
+        when(products.findListByParam(any())).thenReturn(List.of(product("DUO", "云杉 Duo14 笔记本", "适合远程办公"),
+                product("AIR", "星桥 Air13 笔记本", "13 英寸轻薄笔记本，重量 1.15 千克，适合出差")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("DUO", "DUO16", "6299", 5), sku("AIR", "AIR16", "4299", 12)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"AIR\"]");
+        assertThat(answer.text()).contains("商品资料注明「出差、轻薄」");
+        verify(call).content();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void hybridSeparatesUnavailableRetrievalFromVerifiedResults(boolean keywordHasResult) {
+        shoppingSearch.setRetrievalMode(RetrievalMode.HYBRID);
+        message.setUserMessage("帮我找牛肉");
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"data\":\"牛肉\"}");
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenThrow(new IllegalStateException("vector unavailable"));
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(keywordHasResult ? List.of("BEEF") : List.of());
+        when(products.findListByParam(any())).thenReturn(List.of(product("BEEF", "风干牛肉干", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("BEEF", "JERKY", "35.90", 12)));
+
+        if (keywordHasResult) {
+            assertThat(component.answer(message, execution, ignored -> {}).block().bizData()).isEqualTo("[\"BEEF\"]");
+        } else {
+            assertThatThrownBy(() -> component.answer(message, execution, ignored -> {}).block())
+                    .isInstanceOf(ChatComponent.AnswerException.class).hasMessage("RETRIEVAL_FAILED");
+        }
     }
 
     @ParameterizedTest

@@ -2,6 +2,8 @@ package com.easymall.task;
 
 import com.easymall.EasyMallWebApplication;
 import com.easymall.component.ChatComponent;
+import com.easymall.component.shopping.RequirementExtractor;
+import com.easymall.component.shopping.ShoppingFollowUp;
 import com.easymall.entity.dto.MessageSendDTO;
 import com.easymall.entity.enums.PromptTypeEnum;
 import com.easymall.entity.enums.RagDataTypeEnum;
@@ -14,6 +16,10 @@ import com.easymall.exception.BusinessException;
 import com.easymall.security.CurrentUser;
 import com.easymall.service.AiConversationService;
 import com.easymall.service.AiExecutionService;
+import com.easymall.service.ProductSearchService;
+import com.easymall.service.ProductSearchService.Recall;
+import com.easymall.service.ProductSearchService.SearchResult;
+import com.easymall.service.ProductSearchService.SkuKey;
 import com.easymall.websocket.message.MessageHandler4Redis;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -54,7 +60,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doAnswer;
 
-/** 仅供步骤 17 评测调用。对话经过真实执行、持久化、Redis 发布链路，探针保留原有返回值。 */
+/** 在隔离环境运行步骤 17 基线和步骤 19 对照。对话经过现有执行、持久化与 Redis 发布链路。 */
 @EnabledIfSystemProperty(named = "eval17.enabled", matches = "true")
 @SpringBootTest(classes = EasyMallWebApplication.class, webEnvironment = SpringBootTest.WebEnvironment.MOCK)
 class Step17EvaluationTest {
@@ -64,6 +70,8 @@ class Step17EvaluationTest {
     private static final String ES = "http://127.0.0.1:19200";
     private static final String RUN = System.getProperty("eval17.id", "");
     private static final String INDEX = "easymall-eval17-" + RUN;
+    private static final String KEYWORD_INDEX = "easymall-eval19-keywords-" + RUN;
+    private static final String COMPARISON_MODE = System.getProperty("eval19.retrieval-mode", "");
     private static final Path EVALS = Path.of(System.getProperty("eval17.root", "evals"));
     private static final Path OUTPUT = Path.of(System.getProperty("eval17.output", "evals/runs"));
 
@@ -73,12 +81,14 @@ class Step17EvaluationTest {
     @Autowired private AiConversationService conversations;
     @Autowired private AiExecutionService execution;
     @MockitoSpyBean private RagDataTask rag;
+    @MockitoSpyBean private ProductSearchService productSearch;
     @MockitoSpyBean private MessageHandler4Redis transport;
     @MockitoBean(name = "searchSyncWorker") private BusinessTaskWorker unrelatedSyncWorker;
     @MockitoBean private PayOrderTask paymentScheduler;
     @MockitoBean private RefundReconciliationTask refundScheduler;
 
     private final List<Map<String, Object>> retrieval = new CopyOnWriteArrayList<>();
+    private final List<Map<String, Object>> rankings = new CopyOnWriteArrayList<>();
     private final List<Map<String, Object>> events = new CopyOnWriteArrayList<>();
     private final Map<String, String> products = new LinkedHashMap<>();
     private final Map<String, String> skus = new LinkedHashMap<>();
@@ -116,6 +126,8 @@ class Step17EvaluationTest {
         props.add("spring.ai.vectorstore.elasticsearch.index-name", () -> INDEX);
         props.add("spring.ai.vectorstore.elasticsearch.dimensions", () -> "1024");
         props.add("spring.ai.retry.max-attempts", () -> "1");
+        props.add("ai.shopping.retrieval-mode", () -> "hybrid".equals(COMPARISON_MODE) ? "hybrid" : "vector");
+        props.add("ai.shopping.keyword-index", () -> KEYWORD_INDEX);
         props.add("ws.port", () -> "18781");
         props.add("project.folder", () -> OUTPUT.resolve("files").toString().replace('\\', '/') + "/");
         props.add("project.auto-checkpay", () -> "false");
@@ -159,6 +171,13 @@ class Step17EvaluationTest {
 
     private void seed(JsonNode fixture) throws Exception {
         List<Document> docs = new ArrayList<>();
+        if ("hybrid".equals(COMPARISON_MODE)) {
+            // 每次对照都用独立关键词索引，避免其他运行留下的样本影响排名。
+            call(ES + "/" + KEYWORD_INDEX, "PUT", Map.of("mappings", Map.of("properties", Map.of(
+                    "productId", Map.of("type", "keyword"),
+                    "productName", Map.of("type", "text", "analyzer", "ik_max_word", "search_analyzer", "ik_smart"),
+                    "syncVersion", Map.of("type", "long")))));
+        }
         for (String suffix : List.of("a", "b")) {
             String owner = owner(suffix);
             jdbc.update("INSERT INTO user_info (user_id,nick_name,email,password,join_time,status) VALUES (?,?,?,?,NOW(),1)",
@@ -204,6 +223,12 @@ class Step17EvaluationTest {
                     prices.stream().max(BigDecimal::compareTo).orElseThrow());
             long requested = item.path("requestedVersion").asLong(item.path("publishedVersion").asLong(1));
             version("PRODUCT_VECTOR", id, requested, item.path("publishedVersion").asLong(1));
+            if ("hybrid".equals(COMPARISON_MODE)) {
+                version("PRODUCT_SEARCH", id, requested, item.path("publishedVersion").asLong(1));
+                // 保留刻意构造的旧版和下架命中，检验关键词通路是否经过独立的可见性校验。
+                call(ES + "/" + KEYWORD_INDEX + "/_doc/" + id, "PUT", Map.of("productId", id,
+                        "productName", name, "syncVersion", item.path("docVersion").asLong(1)));
+            }
             var product = new ProductInfo();
             product.setProductId(id);
             product.setProductName(name);
@@ -246,6 +271,9 @@ class Step17EvaluationTest {
         JsonNode refreshed = call(ES + "/" + INDEX + "/_refresh", null);
         assertEquals(0, refreshed.path("_shards").path("failed").asInt(-1));
         assertEquals(docs.size(), call(ES + "/" + INDEX + "/_count", null).path("count").asInt());
+        if ("hybrid".equals(COMPARISON_MODE)) {
+            call(ES + "/" + KEYWORD_INDEX + "/_refresh", null);
+        }
         addObservers();
     }
 
@@ -258,6 +286,15 @@ class Step17EvaluationTest {
             retrieval.add(Map.of("type", type.name(), "raw", documentKeys(input), "visible", documentKeys(visible)));
             return visible;
         }).when(rag).visibleDocuments(any(), any());
+        doAnswer(call -> {
+            Recall recall = call.getArgument(0);
+            SearchResult result = (SearchResult) call.callRealMethod();
+            rankings.add(Map.of("keywordProducts", recall.keywordProducts(), "vectorHits", recall.vectorHits(),
+                    "keywordRanks", result.keywordRanks(), "vectorRanks", result.vectorRanks(),
+                    "fusedRanks", result.fusedRanks(), "eligibleRanks", result.eligibleRanks(),
+                    "filteredProducts", result.filteredProducts(), "degraded", recall.failure() != null));
+            return result;
+        }).when(productSearch).rank(any(), any(), any());
         doAnswer(call -> {
             MessageSendDTO<?> event = call.getArgument(0);
             if (owner("a").equals(event.getUserId()) && event.getEventType() != null) {
@@ -274,9 +311,27 @@ class Step17EvaluationTest {
         int index = item.path("turns").size() - 1;
         String question = substitute(item.path("turns").get(index).asText());
         context(item, "retrieval", index, question);
-        // 调用生产召回方法，以当前基线的类型、阈值和 topK 执行，不经历意图识别或模型筛选。
         boolean isFaq = type == RagDataTypeEnum.FAQ;
-        ReflectionTestUtils.invokeMethod(chat, "retrieve", question, type, isFaq ? 0.5 : 0.45, isFaq ? 15 : 30);
+        if (isFaq || COMPARISON_MODE.isEmpty()) {
+            // 保留步骤 17 对 FAQ 和独立检索的原始评测入口。
+            ReflectionTestUtils.invokeMethod(chat, "retrieve", question, type, isFaq ? 0.5 : 0.45, isFaq ? 15 : 30);
+        } else {
+            var requirement = RequirementExtractor.extract(question, null, null);
+            var followUp = new ShoppingFollowUp(question, ShoppingFollowUp.Kind.NEW_SEARCH, null, List.of());
+            Recall recall;
+            if ("hybrid".equals(COMPARISON_MODE)) {
+                recall = productSearch.recall(requirement, followUp, null);
+            } else {
+                List<Document> visible = ReflectionTestUtils.invokeMethod(chat, "retrieve", question, type, 0.45, 30);
+                List<SkuKey> matches = visible.stream().map(doc -> new SkuKey((String) doc.getMetadata().get("productId"),
+                        (String) doc.getMetadata().get("skuHash"))).distinct().toList();
+                recall = new Recall(List.of(), matches, null, null);
+            }
+            // 独立 A/B 使用相同需求与事实校验，再比较不同召回通路给出的 SKU 候选序列。
+            productSearch.rank(recall, requirement, followUp);
+            assertNull(recall.failure(), "独立召回通路失败");
+            result.put("rankings", List.copyOf(rankings));
+        }
         result.put("retrieval", List.copyOf(retrieval));
     }
 
@@ -310,6 +365,9 @@ class Step17EvaluationTest {
             turn.put("answer", message.getAssistantMessage());
             turn.put("metadata", message.getBizData());
             turn.put("retrieval", List.copyOf(retrieval));
+            if (!rankings.isEmpty()) {
+                turn.put("rankings", List.copyOf(rankings));
+            }
             turn.put("events", events.stream().filter(event -> event.get("messageId").equals(messageId)).toList());
             turn.put("durationMs", (System.nanoTime() - started) / 1_000_000);
             turn.put("released", jdbc.queryForObject("SELECT active_message_id IS NULL FROM ai_conversation WHERE conversation_id=?",
@@ -338,6 +396,7 @@ class Step17EvaluationTest {
         call(RELAY + "/context", Map.of("caseId", item.path("id").asText(), "lane", lane, "turn", turn,
                 "question", question));
         retrieval.clear();
+        rankings.clear();
         events.clear();
         started = System.nanoTime();
     }
@@ -374,11 +433,17 @@ class Step17EvaluationTest {
     }
 
     private static JsonNode call(String url, Object body) throws Exception {
+        return call(url, body == null ? "GET" : "POST", body);
+    }
+
+    private static JsonNode call(String url, String method, Object body) throws Exception {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10));
         if (body != null) request.header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+                .method(method, HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
         var response = HTTP.send(request.build(), HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 200) throw new IllegalStateException("Eval helper HTTP " + response.statusCode());
+        if (response.statusCode() < 200 || response.statusCode() >= 300) {
+            throw new IllegalStateException("Eval helper HTTP " + response.statusCode());
+        }
         return JSON.readTree(response.body());
     }
 

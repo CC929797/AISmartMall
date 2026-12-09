@@ -7,6 +7,8 @@ import com.easymall.component.shopping.ShoppingFollowUp;
 import com.easymall.component.shopping.ShoppingRequirement;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.configuration.AiStreamCancellation;
+import com.easymall.configuration.ShoppingSearchProperties;
+import com.easymall.configuration.ShoppingSearchProperties.RetrievalMode;
 import com.easymall.entity.constants.Constants;
 import com.easymall.entity.dto.OrderToolTarget;
 import com.easymall.entity.dto.ToolResult;
@@ -25,6 +27,7 @@ import com.easymall.service.OrderInfoService;
 import com.easymall.service.ProductFactService;
 import com.easymall.service.ProductFactService.ProductMatch;
 import com.easymall.service.ProductFactService.RecommendationResult;
+import com.easymall.service.ProductSearchService;
 import com.easymall.task.RagDataTask;
 import com.easymall.utils.DateUtil;
 import com.easymall.utils.JsonUtils;
@@ -89,6 +92,10 @@ public class ChatComponent {
     private RagDataTask ragDataTask;
     @Resource
     private ProductFactService productFacts;
+    @Resource
+    private ProductSearchService productSearchService;
+    @Resource
+    private ShoppingSearchProperties shoppingSearchProperties;
     @Resource
     private OrderInfoService orderInfoService;
     @Resource
@@ -294,6 +301,12 @@ public class ChatComponent {
         if (followUp.needsProductTarget()) {
             return Mono.just(Answer.askProductTarget());
         }
+
+        // 步骤 18 的独立分类直查和追问先处理。普通导购依配置使用混合模式或原向量模式。
+        if (shoppingSearchProperties.getRetrievalMode() == RetrievalMode.HYBRID) {
+            return searchHybrid(message, execution, intent.data(), requirement, followUp);
+        }
+
         // 召回优先使用商品词，避免库存描述或服装尺码影响相似度。完整的 requirement 继续传给事实服务。
         String searchQuery = RequirementExtractor.productSearchQuery(question, requirement);
         // 向量召回使用 RETRIEVAL 阶段的超时配置，默认 15 秒。
@@ -312,6 +325,37 @@ public class ChatComponent {
                                     () -> call("PRODUCT_LOOKUP_FAILED", () -> matchProducts(ids, priorIds, requirement)))
                             .flatMap(matches -> recommend(message, execution, documents, matches, requirement, followUp, searchQuery, intent.data()));
                 });
+    }
+
+    /**
+     * 先召回，再读 MySQL 与融合。两个阶段都遵守本轮取消信号和执行时限。
+     * 排名及卡片均由代码生成，推荐理由来自已校验的数据。
+     * @param message 会话消息
+     * @param execution 执行
+     * @param modelKeyword 模型生成的商品关键词
+     * @param requirement 购物需求
+     * @param followUp 会话上下文
+     * @return 答案
+     */
+    private Mono<Answer> searchHybrid(AgentMessage message, Execution execution, String modelKeyword,
+                                      ShoppingRequirement requirement, ShoppingFollowUp followUp) {
+        // 混合导购先召回商品和商品的sku，如果时长超过15秒则超时
+        return stages.blocking(message, execution, Phase.RETRIEVAL,
+                        () -> call("RETRIEVAL_FAILED", () -> productSearchService.recall(requirement, followUp, modelKeyword)))
+                // 对recall里的keywordProducts和vectorHits里的productId进行结合，并对深度检索出的商品进行sku的检索，并最终封装为SearchResult
+                // 如果此过程时间大于10秒，则超时
+                .flatMap(recall -> stages.blocking(message, execution, Phase.QUERY,
+                                () -> call("PRODUCT_LOOKUP_FAILED", () -> productSearchService.rank(recall, requirement, followUp)))
+                        .map(result -> {
+                            // 任一路失败且没有可以确认的结果时，提示检索异常。有合格结果时可以使用可用通路。
+                            if (result.cards().isEmpty() && recall.failure() != null) {
+                                throw new AnswerException("RETRIEVAL_FAILED", recall.failure());
+                            }
+                            log.debug("混合导购 messageId={} keyword={} vector={} fused={} filtered={}", message.getMessageId(),
+                                    result.keywordRanks(), result.vectorRanks(), result.fusedRanks(), result.filteredProducts());
+                            // 返回商品回答
+                            return productAnswer(result.cards());
+                        }));
     }
 
     /**

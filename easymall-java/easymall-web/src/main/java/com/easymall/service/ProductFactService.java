@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -51,6 +52,12 @@ public class ProductFactService {
     private static final List<String> CLOTHING_CATEGORY_NAMES = List.of("女装", "男装", "童装");
     // 每个分类限量读取候选，给发布状态和 SKU 校验预留一定筛选空间。
     private static final int CATALOG_CANDIDATES_PER_CATEGORY = 10;
+    // 偏好的口语表达可对应商品资料中的同义写法。卡片仍会引用实际找到的词。
+    private static final Map<String, List<String>> PREFERENCE_ALIASES = Map.of(
+            "轻便", List.of("轻薄", "便携"),
+            "剪视频", List.of("视频剪辑"),
+            "独显", List.of("独立显卡"),
+            "独立显卡", List.of("独显"));
 
     private final ProductInfoService productInfoService;
     private final ProductSkuService productSkuService;
@@ -76,6 +83,19 @@ public class ProductFactService {
      */
     @Transactional(readOnly = true)
     public List<ProductMatch> match(List<String> candidateIds, ShoppingRequirement requirement) {
+        // 目录和旧版向量路径继续每件商品取一个 SKU，按候选商品顺序返回。
+        var firstByProduct = new LinkedHashMap<String, ProductMatch>();
+        matchSkus(candidateIds, requirement).forEach(match -> firstByProduct.putIfAbsent(match.card().productId(), match));
+        return List.copyOf(firstByProduct.values());
+    }
+
+    /**
+     * 批量校验候选商品的全部 SKU，混合召回可保留向量明确命中的规格参与融合。
+     * 结果按候选商品顺序排列，同一商品中按用途依据、库存及规格顺序排列。
+     * 读取商品、SKU 和属性共用一次只读事务，卡片引用这次查询得到的实际数据。
+     */
+    @Transactional(readOnly = true)
+    public List<ProductMatch> matchSkus(List<String> candidateIds, ShoppingRequirement requirement) {
         if (candidateIds.isEmpty()) {
             return List.of();
         }
@@ -108,10 +128,10 @@ public class ProductFactService {
                 .collect(Collectors.groupingBy(ProductPropertyValue::getProductId,
                         Collectors.toMap(ProductPropertyValue::getPropertyValueId, Function.identity())));
 
-        //封装结果为
-        return ids.stream().map(id -> recommendation(onSale.get(id), variants.getOrDefault(id, List.of()),
+        // 每件商品保留已通过硬条件的 SKU，交给召回服务按各路命中的规格排序。
+        return ids.stream().flatMap(id -> recommendations(onSale.get(id), variants.getOrDefault(id, List.of()),
                         labels.getOrDefault(id, Map.of()), requirement, factsReadAt))
-                .filter(Objects::nonNull).toList();
+                .toList();
     }
 
     /**
@@ -214,7 +234,7 @@ public class ProductFactService {
      * 依据数相同时优先有库存的规格，有预算上限或偏好低价时接着按价格排序，
      * 最后按商城规格顺序和 SKU 标识确定结果。
      */
-    private static ProductMatch recommendation(ProductInfo product, List<ProductSku> variants,
+    private static Stream<ProductMatch> recommendations(ProductInfo product, List<ProductSku> variants,
                                                Map<String, ProductPropertyValue> labels, ShoppingRequirement requirement,
                                                String factsReadAt) {
         // 将有货的 SKU 排在缺货或库存未知的 SKU 前面。这个比较器按是否有货分组。
@@ -237,7 +257,8 @@ public class ProductFactService {
                 .sorted(order)
                 .map(sku -> toRecommendation(product, sku, specifications(sku, labels), requirement, factsReadAt, requestedEvidence))
                 .filter(Objects::nonNull)
-                .max(Comparator.comparingInt(ProductMatch::supportedPreferences)).orElse(null);
+                // Stream 的稳定排序会保留同分时前面确定的库存、价格和商城规格顺序。
+                .sorted(Comparator.comparingInt(ProductMatch::supportedPreferences).reversed());
     }
 
     /**
@@ -309,8 +330,12 @@ public class ProductFactService {
             reasons.add("符合指定规格");
         }
         String description = normalized(product.getProductDesc());
-        List<String> supported = requestedEvidence.stream().filter(term -> name.contains(term) || description.contains(term)
-                || specs.stream().anyMatch(spec -> normalized(spec.value()).contains(term))).toList();
+        List<String> supported = requestedEvidence.stream()
+                .flatMap(term -> Stream.concat(Stream.of(term), PREFERENCE_ALIASES.getOrDefault(term, List.of()).stream())
+                        .filter(word -> name.contains(word) || description.contains(word)
+                                || specs.stream().anyMatch(spec -> normalized(spec.value()).contains(word)))
+                        .findFirst().stream())
+                .distinct().toList();
         if (!supported.isEmpty()) {
             reasons.add("商品资料注明「" + String.join("、", supported) + "」");
         }

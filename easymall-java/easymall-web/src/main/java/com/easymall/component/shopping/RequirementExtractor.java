@@ -75,7 +75,10 @@ public final class RequirementExtractor {
     // 这些词用于识别服装语境。「毛衣」等具体品类排在「衣服」等宽泛词前，分类 ID 稍后从商城目录查询。
     private static final List<String> CLOTHING_TYPES = List.of("服装鞋帽", "毛衣", "针织衫", "卫衣", "衬衫", "上衣", "外套", "裤子", "裙子", "女装", "男装", "童装", "衣服", "服装");
     private static final List<String> TYPES = List.of("笔记本电脑", "笔记本", "鼠标", "手机", "耳机", "鱼竿", "自行车", "运动鞋");
-    private static final List<String> FEATURES = List.of("无线", "静音", "低噪", "轻便", "轻薄", "便携");
+    // 「钓鱼的竿」「溪钓的竿」和目录常见标题「鱼竿」指向同一品类。用途仍保留在检索正文中。
+    private static final Pattern FISHING_ROD = Pattern.compile("(?:钓鱼|钓鱼用|垂钓|溪钓)\\s*的?\\s*竿");
+    private static final List<String> FEATURES = List.of("无线", "静音", "低噪", "轻便", "轻薄", "便携",
+            "出差", "剪视频", "视频剪辑", "独显", "独立显卡");
     // 对应 product_property_value 的属性名和属性值字段长度。
     private static final int PROPERTY_NAME_LIMIT = 30;
     private static final int PROPERTY_VALUE_LIMIT = 100;
@@ -223,6 +226,23 @@ public final class RequirementExtractor {
     }
 
     /**
+     * 为混合召回保留原话中的商品描述和用途，去掉已经解析为硬条件的预算和库存表达。
+     * 例如「帮我找 35 元以内有货的鲫鱼竿」仍保留更具体的「鲫鱼竿」，供两路召回使用。
+     */
+    public static String retrievalText(String question, ShoppingRequirement requirement) {
+        String text = normalized(productSearchQuery(question, requirement));
+        if (requirement.minPrice() != null || requirement.maxPrice() != null) {
+            // 区间只有符合预算解析规则时才清理，避免误删商品型号中用连字符连接的数字。
+            text = PRICE_RANGE.matcher(text).replaceAll(match -> match.group(1) != null || match.group().matches(".*[元块千万].*")
+                    ? " " : Matcher.quoteReplacement(match.group()));
+            text = PRICE_PREFIX.matcher(text).replaceAll(" ");
+            text = PRICE_SUFFIX.matcher(text).replaceAll(" ");
+            text = BUDGET.matcher(text).replaceAll(" ");
+        }
+        return SHOPPING_VERB.matcher(text).replaceFirst("").replaceAll("[，,、。！？!?]+", " ").strip();
+    }
+
+    /**
      * 从规范化后的问句识别尺码。运动鞋继续支持「尺码为 41 码」的数字写法。
      * 服装语境允许「XL 毛衣」或「XL 的毛衣」等省略写法，其他品类要求有明确的尺码提示。
      *
@@ -312,7 +332,8 @@ public final class RequirementExtractor {
      */
     static String knownCategory(String input) {
         String text = normalized(input);
-        return Stream.concat(TYPES.stream(), CLOTHING_TYPES.stream()).filter(text::contains).findFirst().orElse(null);
+        return Stream.concat(TYPES.stream(), CLOTHING_TYPES.stream()).filter(text::contains).findFirst()
+                .orElseGet(() -> FISHING_ROD.matcher(text).find() ? "鱼竿" : null);
     }
 
     /**

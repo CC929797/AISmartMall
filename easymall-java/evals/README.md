@@ -18,6 +18,13 @@ python -B evals/run.py --mode real --provider-config easymall-web/src/main/resou
 
 样本逐条输出到 `runs/<时间>-<模式>-<运行号>/`。运行中位于类路径的评测类由显式开关启用，普通测试跳过该评测。用例行为未达到预期时保留原始记录并继续。区分 Maven 执行成功与业务评测通过，查看 `report.md` 和 `results.json` 的逐条判定。
 
+步骤 19 对照使用同一套隔离数据。各路的命中与 SKU 排名、融合排名、事实过滤和最终卡片保存在 `actual.jsonl`。两次评测需要依次运行，它们共用本机模型替身端口。
+
+```powershell
+python -B evals/run.py --mode mock --retrieval-mode vector
+python -B evals/run.py --mode mock --retrieval-mode hybrid
+```
+
 ## 材料
 
 | 材料 | 需要记录的内容 |

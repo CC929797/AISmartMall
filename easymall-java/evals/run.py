@@ -299,7 +299,8 @@ def run(args, cases):
     diff = subprocess.check_output(['git', 'diff', 'HEAD', '--', 'easymall-web/src/main', 'easymall-common/src/main'], cwd=ROOT)
     run_id = uuid.uuid4().hex[:7]
     stamp = datetime.now().strftime('%Y%m%d-%H%M%S')
-    output = EVALS / 'runs' / (stamp + '-' + args.mode + '-' + run_id)
+    strategy = '-' + args.retrieval_mode if args.retrieval_mode else ''
+    output = EVALS / 'runs' / (stamp + '-' + args.mode + strategy + '-' + run_id)
     output.mkdir(parents=True)
     meta = {'runId': run_id, 'startedAt': datetime.now().astimezone().isoformat(timespec='seconds'), 'mode': args.mode,
             'caseIds': args.cases, 'suites': args.suites, 'codeRevision': revision, 'mainSourceDiffSha256': hashlib.sha256(diff).hexdigest(),
@@ -318,6 +319,10 @@ def run(args, cases):
                '-Deval17.chat=' + config['chat'], '-Deval17.embedding=' + config['embedding']]
     if args.offline:
         command.append('-o')
+    # 步骤 19 用同一组数据分别执行两种策略。省略参数时保留步骤 17 的原运行口径。
+    if args.retrieval_mode:
+        meta['retrievalMode'] = args.retrieval_mode
+        command.append('-Deval19.retrieval-mode=' + args.retrieval_mode)
     if args.maven_repo:
         command.append('-Dmaven.repo.local=' + str(args.maven_repo.resolve()))
     with ThreadingHTTPServer(('127.0.0.1', RELAY_PORT), relay.handler()) as server:
@@ -343,6 +348,7 @@ def run(args, cases):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--mode', choices=['mock', 'real'], default='mock')
+    parser.add_argument('--retrieval-mode', choices=['vector', 'hybrid'])
     parser.add_argument('--provider-config', type=Path)
     parser.add_argument('--cases', nargs='*')
     parser.add_argument('--suites', nargs='+', choices=['retrieval', 'dialogue'], default=['retrieval', 'dialogue'])
