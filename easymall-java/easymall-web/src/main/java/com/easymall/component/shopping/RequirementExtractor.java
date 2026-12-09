@@ -35,7 +35,8 @@ public final class RequirementExtractor {
     private static final String AFTER = "以内|以下|以上|起步|起";
     private static final Pattern PRICE_RANGE = Pattern.compile("(预算|价格)?\\s*" + AMOUNT + "\\s*(?:到|至|[-~～])\\s*" + AMOUNT);
     private static final Pattern PRICE_PREFIX = Pattern.compile("(?<!不)(" + BEFORE + ")\\s*" + AMOUNT);
-    private static final Pattern PRICE_SUFFIX = Pattern.compile(AMOUNT + "\\s*(" + AFTER + ")");
+    // 连同预算后紧跟的「的」一起识别，清理「20 块钱以下的鱼竿」时可以直接留下商品词。
+    private static final Pattern PRICE_SUFFIX = Pattern.compile(AMOUNT + "\\s*(" + AFTER + ")(?:\\s*的)?");
     private static final Pattern BUDGET = Pattern.compile("预算(?:上限|为|是)?\\s*[:：]?\\s*" + AMOUNT);
     private static final Pattern INVALID_NEGATIVE = Pattern.compile("(?:预算(?:为|是)?|价格|" + BEFORE + ")\\s*[:：]?\\s*-\\s*\\d");
     private static final Pattern UNREAD_BUDGET = Pattern.compile("预算(?:上限|为|是)?\\s*[:：]?\\s*[负零一二两三四五六七八九十百千万元]|[零一二两三四五六七八九十百千万]+元\\s*(?:" + AFTER + ")");
@@ -47,7 +48,13 @@ public final class RequirementExtractor {
     // 「现货都行」等表达也会命中库存词，优先尊重用户放宽库存条件的意思。
     private static final Pattern OPTIONAL_STOCK = Pattern.compile("不要求(?:有货|现货)|(?:有货|现货)都行|有货没货都|缺货也(?:行|可以)");
     private static final Pattern SAME_TARGET = Pattern.compile("还是(?:刚才|上[一轮次]|原来)?(?:那款|这款|同款)|(?:刚才|原来|上[一轮次])(?:那款|这款)|同一款");
-    private static final Pattern PRICE_CHANGE = Pattern.compile("太贵|便宜点|再便宜|换成|换一|改成");
+    private static final String PRICE_REACTION = "太贵了?|(?:再)?便宜(?:一点|点)|再便宜";
+    private static final String CHANGE_ACTION = "想换成|换成|换一[台件条支款个套双]?|改成";
+    private static final Pattern PRICE_CHANGE = Pattern.compile(PRICE_REACTION + "|" + CHANGE_ACTION);
+    // 调整预算时，品类可能已拼在句首，例如「鱼竿，太贵了我想要25元以下的」。只清理句首或分句开头的议价措辞。
+    private static final Pattern BUDGET_CHANGE_WORDING = Pattern.compile("(?:^|(?<=[，,、。！？!?]))\\s*(?:"
+            + "(?:" + PRICE_REACTION + ")\\s*[，,、]?\\s*(?:我?(?:想要|想找|想买|" + CHANGE_ACTION + "))?"
+            + "|我?(?:" + CHANGE_ACTION + "))");
     private static final Pattern TARGET_REPLY = Pattern.compile("^(?:就叫|叫做|叫|名字是|名称是|型号是|我指的是|说的是)\\s*[:：]?\\s*(.+)$");
     private static final Pattern MODEL_TOKEN = Pattern.compile("(?<![a-z0-9-])(?=[a-z0-9-]*[a-z])(?=[a-z0-9-]*\\d)[a-z][a-z0-9-]{1,27}(?![a-z0-9-])");
     private static final Pattern TECH_PURPOSE = Pattern.compile("(?:适合|用于|用来)?(?:写|开发)\\s*([a-z][a-z+#.]{1,15})|([a-z][a-z+#.]{1,15})\\s*(?:开发|编程|代码)");
@@ -67,8 +74,8 @@ public final class RequirementExtractor {
     private static final Pattern CLOTHING_LETTER_SIZE = Pattern.compile("(?:" + SIZE_LABEL + ")?" + LETTER_SIZE_TOKEN + "\\s*码?\\s*的?", Pattern.CASE_INSENSITIVE);
     // 用于统一一个完整的尺码属性值，例如目录里的「41」与用户说的「41 码」。
     private static final Pattern SIZE_VALUE = Pattern.compile("(\\d{1,3}(?:\\.\\d+)?|" + LETTER_SIZE + ")\\s*码?");
-    // 把紧跟在句首选购动作后的「一下」也识别为动作的一部分，分类等值查询时就只会拿到「女装」等分类词。
-    private static final Pattern SHOPPING_VERB = Pattern.compile("^(?:请)?(?:帮我)?(?:我)?(?:只找|想买|想找|要买|找|买|推荐)(?:\\s*一下)?");
+    // 「我想要女装」和「帮我找一下女装」都应只留下「女装」，再交给商城按完整分类名查询。
+    private static final Pattern SHOPPING_VERB = Pattern.compile("^(?:请)?(?:帮我)?(?:我)?(?:只找|想买|想找|想要|要买|找|买|推荐)(?:\\s*一下)?");
     private static final Pattern NON_SHOPPING_SUBJECT = Pattern.compile("订单|退款|售后|取消|物流|快递|发票");
     private static final Pattern OPTIONAL_OR_EXCLUDED_COLOR = Pattern.compile("最好|优先|不要|不想要|不需要|除了|排除|或者|或");
     private static final String COLOR = "((?:深|浅)?(?:红|白|黑|蓝|绿|灰|紫|黄|米|棕|橙|粉|银|金)色)";
@@ -101,12 +108,14 @@ public final class RequirementExtractor {
         boolean inStock = STOCK.matcher(text).find() && !OPTIONAL_STOCK.matcher(text).find();
         // 解析价格范围和单边价格
         PriceBounds price = prices(text);
+        // 预算已由代码记录。模型字段仍须有原话依据，但不能再拿预算片段充当型号、用途或 SKU 规格值。
+        String semanticText = price.hasBounds() ? withoutBudgetWording(text) : text;
         // 解析数值规格 eg. 32G 15cm 等商品规格
         List<Measurement> measurements = measurements(text, null);
         // 把明确的品类和修饰语分开，例如「静音无线鼠标」提取品类「鼠标」，其余词进入偏好。
         String category = knownCategory(text);
         if (category == null) {
-            category = explicit(proposed == null ? null : proposed.category(), text);
+            category = explicit(proposed == null ? null : proposed.category(), semanticText);
             if (category != null && inStock) {
                 // 模型可能把「有货的牛肉」整体填进 category。提取出「牛肉」供后续匹配分类或商品标题。
                 // 如果模型只填了「有货」，清理后就没有可用的品类，保留空值继续处理其他条件。
@@ -119,7 +128,7 @@ public final class RequirementExtractor {
         // 先从原话提取尺码。即使模型只返回了「颜色=绿色」，也能保留用户另行指定的 XL。
         String size = requestedSize(text, category);
         // 提取型号
-        String model = explicit(proposed == null ? null : proposed.model(), text);
+        String model = explicit(proposed == null ? null : proposed.model(), semanticText);
         // 如果尺码为null，则将modelSize设为空字符串，反之则将model设为空字符串
         String modelSize = size == null ? "" : normalizedAttributeValue("尺码", model);
         // 模型可能把预算、容量或 XL 等尺码填成型号。排除这些值后再识别 Dev14 等真实型号。
@@ -132,7 +141,7 @@ public final class RequirementExtractor {
             }
         }
         // 提取用途
-        String purpose = explicit(proposed == null ? null : proposed.purpose(), text);
+        String purpose = explicit(proposed == null ? null : proposed.purpose(), semanticText);
         // 例如「适合写 Java 代码」保留 Java 作为用途关键词，方便和目录里的「Java 开发」匹配。
         Matcher technical = TECH_PURPOSE.matcher(text);
         if (technical.find()) {
@@ -155,7 +164,7 @@ public final class RequirementExtractor {
             attributes.put("尺码", new Attribute("尺码", size));
         }
         if (proposed != null) {
-            String value = explicit(proposed.value(), text, PROPERTY_VALUE_LIMIT);
+            String value = explicit(proposed.value(), semanticText, PROPERTY_VALUE_LIMIT);
             // 「三刀头」可由模型归到「刀头数量」。属性名须在后续 SKU 回查中找到实际属性。
             String property = normalizedPropertyName(proposed.property());
             // 已识别出尺码且模型属性值也符合尺码写法时，将「尺寸=XL 码」归为「尺码」。
@@ -167,13 +176,16 @@ public final class RequirementExtractor {
             // 跳过这类 Attribute 可以避免再去 SKU 的规格表里找一条「库存状态=有货」。
             boolean inventoryAlreadyChecked = inStock && isStockQualifier(value)
                     && List.of("库存", "库存状态", "是否有货", "有货").contains(property);
-            // 如果属性尚未添加且未检查库存且不使用测量规则，则添加属性
-            if (!attributes.containsKey(property) && !inventoryAlreadyChecked && !usesMeasurementRule(property, measurements)) {
+            // 价格是 SKU 自身的字段，「价格=25元以下」无需再去商品规格表里找一条同名属性。
+            boolean priceAlreadyChecked = price.hasBounds() && List.of("价格", "价位", "预算", "价格区间", "预算上限").contains(property);
+            // 跳过价格、库存和已用测量规则表达的重复条件，其余属性仍按 SKU 的实际属性值核对。
+            if (!attributes.containsKey(property) && !inventoryAlreadyChecked && !priceAlreadyChecked
+                    && !usesMeasurementRule(property, measurements)) {
                 // 如果属性名和属性值都存在且符合长度限制，则创建属性对象
                 if (!property.isEmpty() && property.length() <= PROPERTY_NAME_LIMIT && value != null) {
                     attributes.put(property, new Attribute(property, normalizedAttributeValue(property, value)));
                 } else {
-                    incompleteAttribute = value != null || explicit(proposed.property(), text) != null;
+                    incompleteAttribute = value != null || explicit(proposed.property(), semanticText) != null;
                 }
             }
         }
@@ -193,7 +205,7 @@ public final class RequirementExtractor {
             clarification = "请补充规格名称和具体要求，例如「颜色为银色」。";
         }
         // 模型可能把 XL 码误报为不支持。如果该值经过规范化已匹配任一属性，继续按已识别的条件查询。
-        String unsupported = explicit(proposed == null ? null : proposed.unsupportedSpec(), text);
+        String unsupported = explicit(proposed == null ? null : proposed.unsupportedSpec(), semanticText);
         if (clarification == null && unsupported != null
                 && attributes.values().stream().noneMatch(attribute -> normalizedAttributeValue(attribute.property(), unsupported).equals(attribute.value()))
                 && !recognizedCondition(unsupported)) {
@@ -201,8 +213,8 @@ public final class RequirementExtractor {
         }
 
         return new ShoppingRequirement(price.min, price.max, inStock, category,
-                explicit(proposed == null ? null : proposed.brand(), text), model, referencedProduct,
-                measurements, List.copyOf(attributes.values()), purpose, preferences(text, proposed),
+                explicit(proposed == null ? null : proposed.brand(), semanticText), model, referencedProduct,
+                measurements, List.copyOf(attributes.values()), purpose, preferences(semanticText, proposed),
                 text.matches(".*(?:越便宜越好|价格从低到高|优先便宜|更便宜|再便宜).*"), clarification);
     }
 
@@ -226,20 +238,26 @@ public final class RequirementExtractor {
     }
 
     /**
-     * 为混合召回保留原话中的商品描述和用途，去掉已经解析为硬条件的预算和库存表达。
+     * 为召回保留原话中的商品描述和用途，去掉已经解析为硬条件的预算和库存表达。
      * 例如「帮我找 35 元以内有货的鲫鱼竿」仍保留更具体的「鲫鱼竿」，供两路召回使用。
      */
     public static String retrievalText(String question, ShoppingRequirement requirement) {
         String text = normalized(productSearchQuery(question, requirement));
-        if (requirement.minPrice() != null || requirement.maxPrice() != null) {
-            // 区间只有符合预算解析规则时才清理，避免误删商品型号中用连字符连接的数字。
-            text = PRICE_RANGE.matcher(text).replaceAll(match -> match.group(1) != null || match.group().matches(".*[元块千万].*")
-                    ? " " : Matcher.quoteReplacement(match.group()));
-            text = PRICE_PREFIX.matcher(text).replaceAll(" ");
-            text = PRICE_SUFFIX.matcher(text).replaceAll(" ");
-            text = BUDGET.matcher(text).replaceAll(" ");
+        if (requirement.hasPriceConstraint()) {
+            text = withoutBudgetWording(text);
         }
-        return SHOPPING_VERB.matcher(text).replaceFirst("").replaceAll("[，,、。！？!?]+", " ").strip();
+        return SHOPPING_VERB.matcher(text.strip()).replaceFirst("").replaceAll("[\\s，,、。！？!?]+", " ").strip();
+    }
+
+    /** 只在已经提取到预算时清理相应表达，保留具体商品、型号和未被预算覆盖的规格词。 */
+    private static String withoutBudgetWording(String text) {
+        text = BUDGET_CHANGE_WORDING.matcher(text).replaceAll(" ");
+        // 区间须符合预算解析规则，避免误删商品型号中用连字符连接的数字。
+        text = PRICE_RANGE.matcher(text).replaceAll(match -> match.group(1) != null || match.group().matches(".*[元块千万].*")
+                ? " " : Matcher.quoteReplacement(match.group()));
+        text = PRICE_PREFIX.matcher(text).replaceAll(" ");
+        text = PRICE_SUFFIX.matcher(text).replaceAll(" ");
+        return BUDGET.matcher(text).replaceAll(" ");
     }
 
     /**
@@ -310,7 +328,7 @@ public final class RequirementExtractor {
     }
 
     /**
-     * 取出明确选购动作之后的完整文本，供商城分类做等值查询。「找女装」和「帮我找一下女装」都得到「女装」。
+     * 取出明确选购动作之后的完整文本，供商城分类做等值查询。「找女装」和「我想要女装」都得到「女装」。
      * 识别到预算、库存或数值规格等要求时，继续走普通导购。
      */
     public static String catalogBrowseName(String input) {
@@ -427,7 +445,7 @@ public final class RequirementExtractor {
 
     private static boolean recognizedCondition(String text) {
         PriceBounds price = prices(text);
-        return price.min != null || price.max != null || STOCK.matcher(text).find()
+        return price.hasBounds() || STOCK.matcher(text).find()
                 || SAME_TARGET.matcher(text).find() || !measurements(text, null).isEmpty();
     }
 
@@ -460,7 +478,7 @@ public final class RequirementExtractor {
             bounds.apply(price(suffix, 1), comparison(suffix.group(3)));
         }
         // 如果没有明确的价格区间，则匹配预算，进行预算兜底
-        if (bounds.min == null && bounds.max == null) {
+        if (!bounds.hasBounds()) {
             Matcher budget = BUDGET.matcher(text);
             while (budget.find()) {
                 bounds.apply(price(budget, 1), Comparison.AT_MOST);
@@ -468,7 +486,7 @@ public final class RequirementExtractor {
         }
         // 标记价格无效 「预算 -500 元」或「预算五千」等无效价格
         bounds.invalid |= INVALID_NEGATIVE.matcher(text).find()
-                || (bounds.min == null && bounds.max == null && UNREAD_BUDGET.matcher(text).find());
+                || (!bounds.hasBounds() && UNREAD_BUDGET.matcher(text).find());
 
         return bounds;
     }
@@ -489,6 +507,10 @@ public final class RequirementExtractor {
         private BigDecimal min;
         private BigDecimal max;
         private boolean invalid;
+
+        boolean hasBounds() {
+            return min != null || max != null;
+        }
 
         // 应用价格限制
         void apply(BigDecimal amount, Comparison comparison) {

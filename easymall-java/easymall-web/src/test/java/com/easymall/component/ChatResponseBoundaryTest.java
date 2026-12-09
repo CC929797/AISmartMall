@@ -315,6 +315,8 @@ class ChatResponseBoundaryTest {
             "找女装|女装",
             "帮我找女装|女装",
             "帮我找一下女装|女装",
+            "我想要女装|女装",
+            "我想要男装|男装",
             "找男装。|男装",
             "找一下男装|男装",
             "帮我找一下男装|男装",
@@ -620,6 +622,52 @@ class ChatResponseBoundaryTest {
 
         assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
         assertThat(answer.text()).contains("ROD39", "ROD45").doesNotContain("ROD36", "ROD48", "ROD27");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"帮我找20元以下的鱼竿", "帮我找20块钱以下的鱼竿"})
+    void vectorUsesTheSameProductQueryForBothCurrencyExpressions(String question) {
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenAnswer(invocation -> {
+            SearchRequest query = invocation.getArgument(0);
+            return "鱼竿".equals(query.getQuery())
+                    ? List.of(new Document("鲫鱼竿", Map.of("productId", "ROD"))) : List.of();
+        });
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.PRODUCT))).thenAnswer(invocation -> invocation.getArgument(0));
+        prepareCatalogRod();
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
+        assertThat(answer.text()).contains("ROD36", "ROD39").doesNotContain("ROD45", "ROD48", "ROD27");
+        verifyNoInteractions(keywords);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "VECTOR|25元以下|true",
+            "VECTOR|25块钱以下|true",
+            "VECTOR|20块钱以下|false",
+            "HYBRID|25元以下|true"
+    }, delimiter = '|')
+    void modelCannotTurnAnAlreadyParsedBudgetIntoAnSkuAttribute(RetrievalMode mode, String budget, boolean includesThirdSku) {
+        shoppingSearch.setRetrievalMode(mode);
+        message.setUserMessage("太贵了我想要" + budget + "的");
+        when(call.content()).thenReturn("""
+                {"intent":"PRODUCT_SEARCH","shopping":{"model":"%s","property":"价格","value":"%s"}}
+                """.formatted(budget, budget));
+        when(messages.findListByParam(any())).thenReturn(List.of(round("我想要鱼竿", "上一张卡片", "product_search", "[\"ROD\"]")));
+        retrieved();
+        prepareCatalogRod();
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"ROD\"]");
+        assertThat(answer.text()).contains("ROD36", "ROD39").doesNotContain("ROD27", "ROD48");
+        assertThat(answer.text().contains("ROD45")).isEqualTo(includesThirdSku);
+        verify(vectors).similaritySearch(argThat((SearchRequest query) -> "鱼竿".equals(query.getQuery())));
     }
 
     @Test

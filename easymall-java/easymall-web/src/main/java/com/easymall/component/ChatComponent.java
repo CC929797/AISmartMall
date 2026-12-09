@@ -307,8 +307,11 @@ public class ChatComponent {
             return searchHybrid(message, execution, intent.data(), requirement, followUp);
         }
 
-        // 召回优先使用商品词，避免库存描述或服装尺码影响相似度。完整的 requirement 继续传给事实服务。
-        String searchQuery = RequirementExtractor.productSearchQuery(question, requirement);
+        // 预算问法与混合模式共用清理规则。「20元以下的鱼竿」和「20块钱以下的鱼竿」都用商品词召回。
+        // 金额、库存和规格继续保留在 requirement 中，由事实服务使用同一条 SKU 的数据校验。
+        String cleaned = requirement.hasPriceConstraint() ? RequirementExtractor.retrievalText(question, requirement)
+                : RequirementExtractor.productSearchQuery(question, requirement);
+        String searchQuery = cleaned.isBlank() ? question : cleaned;
         // 向量召回使用 RETRIEVAL 阶段的超时配置，默认 15 秒。
         return stages.blocking(message, execution, Phase.RETRIEVAL, () -> retrieve(searchQuery, RagDataTypeEnum.PRODUCT, 0.45, 30))
                 .flatMap(documents -> {
