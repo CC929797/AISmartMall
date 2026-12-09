@@ -27,6 +27,12 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
                                   String category, String brand, String model, String referencedProductId,
                                   List<Measurement> measurements, List<Attribute> attributes, String purpose, List<String> preferences,
                                   boolean preferLowerPrice, String clarification) {
+    /** 为只指定目录分类的问句构建需求。候选仍需通过在售状态与 SKU 数据校验。 */
+    public static ShoppingRequirement forCategory(String category) {
+        return new ShoppingRequirement(null, null, false, category, null, null, null,
+                List.of(), List.of(), null, List.of(), false, null);
+    }
+
     /**
      * 是否含有需要在同一 SKU 上一起核对的价格、库存或具体规格条件。
      * 多个文本规格中任意一项存在，就需要检查候选的 SKU。品类由商品级校验处理。

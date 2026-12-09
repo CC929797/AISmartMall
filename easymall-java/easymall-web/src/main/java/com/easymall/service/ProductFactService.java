@@ -27,6 +27,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -48,7 +49,7 @@ public class ProductFactService {
     private static final List<String> LAPTOP_NAMES = List.of("笔记本电脑", "笔记本", "laptop");
     // 「服装鞋帽」还包括鞋靴箱包。「衣服」「服装」仅映射到下面这些服装分类名称。
     private static final List<String> CLOTHING_CATEGORY_NAMES = List.of("女装", "男装", "童装");
-    // 每个分类限量读取候选，避免向量结果为空时遍历整个商品目录。
+    // 每个分类限量读取候选，给发布状态和 SKU 校验预留一定筛选空间。
     private static final int CATALOG_CANDIDATES_PER_CATEGORY = 10;
 
     private final ProductInfoService productInfoService;
@@ -124,23 +125,37 @@ public class ProductFactService {
     }
 
     /**
-     * 当宽泛服装问句缺少合格候选时，从目录限量补充在售商品。
-     * 按具体分类 ID 查询，因此商品标题只写「毛衣」也可以进入候选。
+     * 根据实际商城分类读取在售候选，商品标题只写「毛衣」也能由「女装」分类查出。
+     * 分开查询直接分类和父分类，兼容「女装」这样的子分类以及「服装鞋帽」这样的一级分类。
      *
-     * @param category 用于解析商城分类的品类词
-     * @return 去重后的商品 ID。调用方再确认发布状态并逐条校验 SKU
+     * @param category 需要等值匹配的分类名，或支持的分类别名
+     * @return 分类未命中时为空 Optional。分类存在但没有在售商品时，返回装有空列表的 Optional
      */
     @Transactional(readOnly = true)
-    public List<String> clothingCandidateIds(String category) {
-        return catalogCategories(category).stream().flatMap(categoryId -> {
+    public Optional<List<String>> catalogCandidateIds(String category) {
+        Set<String> categoryIds = catalogCategories(category);
+        if (categoryIds.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> ids = categoryIds.stream().flatMap(categoryId -> {
             ProductInfoQuery query = new ProductInfoQuery();
             query.setCategoryId(categoryId);
             query.setStatus(ProductStatusEnum.ON_SALE.getStatus());
             // 用固定顺序读取每个分类的首批候选。具体推荐结果由后续的 SKU 校验和排序决定。
             query.setOrderBy("p.product_id asc");
             query.setSimplePage(new SimplePage(0, CATALOG_CANDIDATES_PER_CATEGORY));
-            return productInfoService.findListByParam(query).stream().map(ProductInfo::getProductId);
+            List<ProductInfo> direct = productInfoService.findListByParam(query);
+            if (direct.size() == CATALOG_CANDIDATES_PER_CATEGORY) {
+                return direct.stream().map(ProductInfo::getProductId);
+            }
+            // 一级分类下的商品可能只在 p_category_id 中引用该分类。用剩余名额补入这些候选。
+            query.setCategoryId(null);
+            query.setpCategoryId(categoryId);
+            query.setSimplePage(new SimplePage(0, CATALOG_CANDIDATES_PER_CATEGORY - direct.size()));
+            return Stream.concat(direct.stream(), productInfoService.findListByParam(query).stream()).map(ProductInfo::getProductId);
         }).distinct().toList();
+
+        return Optional.of(ids);
     }
 
     /**

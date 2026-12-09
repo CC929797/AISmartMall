@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -96,7 +97,8 @@ public class ChatComponent {
     private boolean modelLogSummary;
 
     /**
-     * 根据结构化意图选择回答分支。每个耗时阶段由执行器检查持久化状态和剩余时间。
+     * 明确的分类浏览直接读取商城目录，其他请求根据结构化意图选择回答分支。
+     * 每个耗时阶段由执行器检查持久化状态和剩余时间。
      *
      * @param message 已保存的用户消息
      * @param execution 本次执行的取消句柄
@@ -109,24 +111,57 @@ public class ChatComponent {
         return stages.blocking(message, execution, Phase.QUERY, () -> historyContext.load(message))
                 .flatMap(history -> {
                     var followUp = ShoppingFollowUp.resolve(message.getUserMessage(), history);
-                    // 短规格、换预算和回复商品名称均由已校验的上一轮上下文确定归属。
-                    return stages.blocking(message, execution, Phase.INTENT,
-                            () -> analyzeIntent(message, history.modelMessages(), followUp))
-                        .flatMap(result -> switch (followUp.usesHistory() ? Intent.PRODUCT_SEARCH : result.intent()) {
-                            // 商品搜索
-                            case PRODUCT_SEARCH -> searchProduct(message, execution, result, followUp);
-                            // 订单查询
-                            case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
-                                    () -> queryOrder(message, result.target()));
-                            // 订单操作指导
-                            case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
-                                    Mono.just(orderGuidance(result.intent(), result.target()));
-                            // 其他对话
-                            case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
-                            // 普通对话
-                            case CHAT -> chat(message, execution, history.modelMessages(), sendChunk);
-                        });
+                    //获取到用户发送的信息是否包含分类浏览
+                    String category = followUp.usesHistory() ? null : RequirementExtractor.catalogBrowseName(followUp.question());
+                    if (category == null) {
+                        return answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp);
+                    }
+                    //按照分类查询商品Id，但如果超出时间10秒则显示超时
+                    return stages.blocking(message, execution, Phase.QUERY,
+                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> browseCatalog(category)))
+                            // 如果返回结果的查询结果卡片不为空，则返回卡片，否则返回意图识别
+                            // map 把已有的 Answer 包成 Mono 直接返回，只有 Optional 为空时，才执行 orElseGet 里的意图识别逻辑
+                            .flatMap(result -> result.map(Mono::just).orElseGet(() ->
+                                    answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp)));
                 });
+    }
+
+    /**
+     * 根据意图回答问题
+     * @param message 已保存的用户消息
+     * @param execution 本次执行的取消句柄
+     * @param sendChunk 普通问答的正文分片回调
+     * @param history 上轮对话历史
+     * @param followUp 意图识别结果
+     * @return 完整回答，消息已取消时为空
+     */
+    private Mono<Answer> answerByIntent(AgentMessage message, Execution execution, Consumer<String> sendChunk,
+                                        List<Message> history, ShoppingFollowUp followUp) {
+        // 短规格、换预算和回复商品名称均由已校验的上一轮上下文确定归属。
+        return stages.blocking(message, execution, Phase.INTENT, () -> analyzeIntent(message, history, followUp))
+                .flatMap(result -> switch (followUp.usesHistory() ? Intent.PRODUCT_SEARCH : result.intent()) {
+                    case PRODUCT_SEARCH -> searchProduct(message, execution, result, followUp);
+                    case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
+                            () -> queryOrder(message, result.target()));
+                    case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
+                            Mono.just(orderGuidance(result.intent(), result.target()));
+                    case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
+                    case CHAT -> chat(message, execution, history, sendChunk);
+                });
+    }
+
+    /**
+     * 只有完整分类名命中目录才直接返回商品。分类存在但暂无可售结果时返回空卡片。
+     * 目录候选仍经过发布状态和 SKU 校验，已通过校验的分类结果直接用于展示。
+     */
+    private Optional<Answer> browseCatalog(String category) {
+        return productFacts.catalogCandidateIds(category).map(ids -> {
+            List<String> published = ragDataTask.publishedProductReferences(ids);
+            List<RecommendationResult> cards = productFacts.match(published, ShoppingRequirement.forCategory(category))
+                    .stream().map(ProductMatch::card).toList();
+
+            return productAnswer(cards);
+        });
     }
 
     /**
@@ -249,7 +284,9 @@ public class ChatComponent {
         String question = followUp.question();
         // 用完整问句提取条件。「帮我找有货的牛肉」会保留库存要求，「绿色的 XL 码的衣服」会同时保留颜色和尺码。
         ShoppingRequirement requirement = RequirementExtractor.extract(question, intent.shopping(), followUp.productId());
+        // 如果有澄清问题，则返回澄清问题的答案
         if (requirement.clarification() != null) {
+            // 如果澄清问题与商品目标有关，则询问商品目标
             return Mono.just(RequirementExtractor.PRODUCT_TARGET_QUESTION.equals(requirement.clarification())
                     ? Answer.askProductTarget() : Answer.chat(requirement.clarification()));
         }
@@ -293,7 +330,7 @@ public class ChatComponent {
             return matches;
         }
         // 标题只写「毛衣」的商品可以由女装等目录分类补入。同一件商品若已经核对过，跳过重复检查。
-        List<String> additional = productFacts.clothingCandidateIds(requirement.category()).stream()
+        List<String> additional = productFacts.catalogCandidateIds(requirement.category()).orElseGet(List::of).stream()
                 .filter(id -> !candidateIds.contains(id)).toList();
         // 目录补入的商品同样通过发布状态校验，然后用 MySQL 的当前数据逐条核对 SKU。
         return productFacts.match(ragDataTask.publishedProductReferences(additional), requirement);
@@ -630,6 +667,10 @@ public class ChatComponent {
             return new Answer(UserIntentEnum.CHAT.getKey(), text, null, null);
         }
 
+        /**
+         * 当前意图是询问商品目标时，设定答复内容为商品目标问题，并设定业务数据为待确认的商品目标。
+         * @return 答复
+         */
         private static Answer askProductTarget() {
             return new Answer(UserIntentEnum.CHAT.getKey(), RequirementExtractor.PRODUCT_TARGET_QUESTION,
                     AiHistoryContext.PENDING_PRODUCT_TARGET, null);

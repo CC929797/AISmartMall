@@ -182,6 +182,7 @@ public class AiHistoryContext {
      * @param answer 模型回复
      * @param type 业务意图
      * @param ids 业务引用 ID 列表
+     * @param waitingForProductTarget 是否等待商品目标问题
      */
     private record Round(String question, String answer, UserIntentEnum type, List<String> ids, boolean waitingForProductTarget) {
         private static Round from(AgentMessage message) {

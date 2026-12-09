@@ -67,7 +67,8 @@ public final class RequirementExtractor {
     private static final Pattern CLOTHING_LETTER_SIZE = Pattern.compile("(?:" + SIZE_LABEL + ")?" + LETTER_SIZE_TOKEN + "\\s*码?\\s*的?", Pattern.CASE_INSENSITIVE);
     // 用于统一一个完整的尺码属性值，例如目录里的「41」与用户说的「41 码」。
     private static final Pattern SIZE_VALUE = Pattern.compile("(\\d{1,3}(?:\\.\\d+)?|" + LETTER_SIZE + ")\\s*码?");
-    private static final Pattern SHOPPING_VERB = Pattern.compile("^(?:请)?(?:帮我)?(?:我)?(?:只找|想买|想找|要买|找|买|推荐)");
+    // 把紧跟在句首选购动作后的「一下」也识别为动作的一部分，分类等值查询时就只会拿到「女装」等分类词。
+    private static final Pattern SHOPPING_VERB = Pattern.compile("^(?:请)?(?:帮我)?(?:我)?(?:只找|想买|想找|要买|找|买|推荐)(?:\\s*一下)?");
     private static final Pattern NON_SHOPPING_SUBJECT = Pattern.compile("订单|退款|售后|取消|物流|快递|发票");
     private static final Pattern OPTIONAL_OR_EXCLUDED_COLOR = Pattern.compile("最好|优先|不要|不想要|不需要|除了|排除|或者|或");
     private static final String COLOR = "((?:深|浅)?(?:红|白|黑|蓝|绿|灰|紫|黄|米|棕|橙|粉|银|金)色)";
@@ -286,6 +287,20 @@ public final class RequirementExtractor {
         String text = normalized(input);
         return SHOPPING_VERB.matcher(text).find() && !NON_SHOPPING_SUBJECT.matcher(text).find()
                 && knownCategory(text) != null;
+    }
+
+    /**
+     * 取出明确选购动作之后的完整文本，供商城分类做等值查询。「找女装」和「帮我找一下女装」都得到「女装」。
+     * 识别到预算、库存或数值规格等要求时，继续走普通导购。
+     */
+    public static String catalogBrowseName(String input) {
+        String text = normalized(input).replaceFirst("[。.!！?？]+$", "").strip();
+        Matcher action = SHOPPING_VERB.matcher(text);
+        if (NON_SHOPPING_SUBJECT.matcher(text).find() || !action.find()) {
+            return null;
+        }
+        String name = text.substring(action.end()).strip();
+        return name.isEmpty() || recognizedCondition(name) ? null : name;
     }
 
     /**

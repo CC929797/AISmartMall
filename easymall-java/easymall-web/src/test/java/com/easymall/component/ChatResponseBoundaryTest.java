@@ -212,10 +212,9 @@ class ChatResponseBoundaryTest {
         verify(call).content();
     }
 
-    @ParameterizedTest
-    @ValueSource(strings = {"帮我找衣服", "帮我找绿色的XL码的衣服"})
-    void broadClothingNameCanRecallPublishedProductsByCatalogWithoutMatchingTheTitle(String question) {
-        message.setUserMessage(question);
+    @Test
+    void qualifiedClothingSearchFallsBackToPublishedCatalogProducts() {
+        message.setUserMessage("帮我找一下绿色的XL码的衣服");
         when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
         // 模拟向量召回为空。标题只含「毛衣」，目录需要按「女装」提供候选。
         retrieved();
@@ -240,6 +239,68 @@ class ChatResponseBoundaryTest {
         assertThat(answer.bizData()).isEqualTo("[\"SWEATER\"]");
         assertThat(answer.text()).contains("GREENXL");
         verify(call).content();
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "找女装|女装",
+            "帮我找女装|女装",
+            "帮我找一下女装|女装",
+            "找男装。|男装",
+            "找一下男装|男装",
+            "帮我找一下男装|男装",
+            "推荐厨具|厨具",
+            "推荐 一下 厨具|厨具",
+            "帮我找衣服|女装"
+    }, delimiter = '|')
+    void plainCatalogSearchReturnsAllEligibleItemsUpToTheCardLimit(String question, String catalogName) {
+        message.setUserMessage(question);
+        // 本地词表之外的「厨具」也从数据库解析。候选商品标题无需包含分类名。
+        var category = new SysCategory();
+        category.setCategoryId("CATALOG");
+        when(categories.findListByParam(any())).thenAnswer(invocation -> {
+            SysCategoryQuery query = invocation.getArgument(0);
+            return catalogName.equals(query.getCategoryName()) ? List.of(category) : List.of();
+        });
+        var first = catalogProduct("P1", "商品一", "CATALOG");
+        var second = catalogProduct("P2", "商品二", "CATALOG");
+        var third = catalogProduct("P3", "商品三", "CHILD");
+        third.setpCategoryId("CATALOG");
+        var pending = catalogProduct("P4", "尚未发布的商品", "CATALOG");
+        List<String> published = List.of("P1", "P2", "P3");
+        when(products.findListByParam(any())).thenAnswer(invocation -> {
+            ProductInfoQuery query = invocation.getArgument(0);
+            if ("CATALOG".equals(query.getCategoryId())) {
+                assertThat(query.getStatus()).isEqualTo(ProductStatusEnum.ON_SALE.getStatus());
+                return List.of(first, second, pending);
+            }
+            if ("CATALOG".equals(query.getpCategoryId())) {
+                return List.of(third);
+            }
+            return published.equals(query.getProductIdList()) ? List.of(first, second, third) : List.of();
+        });
+        when(rag.publishedProductReferences(List.of("P1", "P2", "P4", "P3"))).thenReturn(published);
+        when(skus.findListByParam(any())).thenReturn(List.of(
+                sku("P1", "SKU1", "39.90", 12), sku("P2", "SKU2", "49.90", 3), sku("P3", "SKU3", "79.90", 6)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        assertThat(answer.bizData()).isEqualTo("[\"P1\",\"P2\",\"P3\"]");
+        assertThat(answer.text()).contains("SKU1", "SKU2", "SKU3");
+        verifyNoInteractions(client, vectors);
+    }
+
+    @Test
+    void knownCatalogWithoutProductsReturnsEmptyCardsWithoutSemanticSearch() {
+        message.setUserMessage("帮我找女装");
+        mockClothingCategories();
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizType()).isEqualTo("product_search");
+        assertThat(answer.text()).isEqualTo("[]");
+        verifyNoInteractions(client, vectors, skus);
     }
 
     @Test
