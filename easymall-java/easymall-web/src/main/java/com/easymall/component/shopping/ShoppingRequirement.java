@@ -17,7 +17,7 @@ import java.util.List;
  * @param model 用户明确提到的型号
  * @param referencedProductId 「还是刚才那款」等问法从同一会话历史定位到的单一商品 ID
  * @param measurements 数值规格约束，例如 32 GB 内存和 1 TB 硬盘。同一 SKU 必须满足列表中的每一项
- * @param attributes 颜色、尺码等按名称和值精确核对的规格条件。为空列表时无需核对文本规格
+ * @param attributes 颜色、尺码、款名等在当前 SKU 上核对的规格条件。为空列表时无需核对文本规格
  * @param purpose 用户明确提到的主要用途，例如 Java 开发
  * @param preferences 无线、静音等影响推荐选择的偏好
  * @param preferLowerPrice 为 {@code true} 时按更低的 SKU 价格优先排序
@@ -31,6 +31,18 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
     public static ShoppingRequirement forCategory(String category) {
         return new ShoppingRequirement(null, null, false, category, null, null, null,
                 List.of(), List.of(), null, List.of(), false, null);
+    }
+
+    /**
+     * 根据目录短语创建一份新的需求。例如「有货的粉钻款项链」补入商品词「项链」和款名「粉钻款」，同时带上原库存要求。
+     *
+     * @param category 这次识别出来的商品词，可为空
+     * @param attribute 目录短语表达的单条规格条件
+     * @return 以该商品词和规格查询的新需求，沿用原本的预算、库存和其他字段
+     */
+    ShoppingRequirement withCatalogAttribute(String category, Attribute attribute) {
+        return new ShoppingRequirement(minPrice, maxPrice, inStock, category, brand, model, referencedProductId,
+                measurements, List.of(attribute), purpose, preferences, preferLowerPrice, clarification);
     }
 
     /** 用户给出了价格边界，需要保留候选商品中符合预算的不同 SKU 供选择。 */
@@ -114,8 +126,14 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
     /**
      * 一条需要在 SKU 上核对的规格。「绿色 XL」会保存为「颜色=绿色」和「尺码=xl」两条记录。
      *
-     * @param property 规范化后的属性名，例如「服装尺码」归并为「尺码」
+     * @param property 规范化后的属性名。只知道款名时为空字符串，允许查实际绑定的任意属性
      * @param value 规范化后的属性值，例如「XL 码」统一为「xl」
+     * @param fragment 是否允许款名出现在更长的目录值中。尺码等完整规格仍使用等值匹配
      */
-    public record Attribute(String property, String value) {}
+    public record Attribute(String property, String value, boolean fragment) {
+        /** 默认使用规范值相等进行匹配，适用于尺码等要求完整值的规格。 */
+        public Attribute(String property, String value) {
+            this(property, value, false);
+        }
+    }
 }

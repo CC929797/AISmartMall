@@ -18,6 +18,8 @@ import com.easymall.entity.po.SysCategory;
 import com.easymall.entity.query.AgentMessageQuery;
 import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.entity.query.ProductPropertyValueQuery;
+import com.easymall.entity.query.ShoppingSkuPhraseQuery;
+import com.easymall.entity.query.ShoppingSkuQuery;
 import com.easymall.entity.query.SysCategoryQuery;
 import com.easymall.mappers.ProductPropertyValueMapper;
 import com.easymall.service.AgentMessageService;
@@ -372,6 +374,173 @@ class ChatResponseBoundaryTest {
         assertThat(answer.bizType()).isEqualTo("product_search");
         assertThat(answer.text()).isEqualTo("[]");
         verifyNoInteractions(client, vectors, skus);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "我想要粉钻款项链|项链|粉钻款|颜色|粉钻款",
+            "小猫款|项链|小猫款|颜色|小猫款",
+            "我想要颜色分类为冷杉红栗的口红|口红|冷杉红栗|颜色分类|#03冷杉红栗 ⭐【NEW】冰透红茶冻",
+            "我想要红茶冻的口红|口红|红茶冻|颜色分类|#03冷杉红栗 ⭐【NEW】冰透红茶冻"
+    }, delimiter = '|')
+    void catalogSkuLookupFindsNamedVariantsWithoutDependingOnSemanticRecall(String question, String subject,
+                                                                            String fragment, String property, String fullValue) {
+        message.setUserMessage(question);
+        when(properties.selectShoppingProductIds(any())).thenReturn(List.of("P1", "PENDING"));
+        when(rag.publishedProductReferences(List.of("P1", "PENDING"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "目录中的" + subject, "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "OTHER", "9.90", 4), sku("P1", "EXACT", "59.90", 8)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "OTHER", property, "常规款"),
+                specification("P1", "EXACT", property, fullValue)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"P1\"]");
+        assertThat(answer.text()).contains("EXACT", fullValue, "59.90").doesNotContain("OTHER", "PENDING");
+        var query = ArgumentCaptor.forClass(ShoppingSkuQuery.class);
+        verify(properties).selectShoppingProductIds(query.capture());
+        assertThat(query.getValue().attributes()).singleElement().satisfies(attribute -> {
+            assertThat(attribute.values()).containsExactly(fragment);
+            assertThat(attribute.fragment()).isTrue();
+            assertThat(attribute.names()).containsExactlyElementsOf(question.contains("颜色分类") ? List.of("颜色", "颜色分类") : List.of());
+        });
+        assertThat(query.getValue().titleTerms()).containsExactlyElementsOf(question.equals("小猫款") ? List.of() : List.of(subject));
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    @Test
+    void explicitlyRequestedColorFragmentCannotMatchUnderAnUnrelatedProperty() {
+        message.setUserMessage("我想要颜色分类为冷杉红栗的口红");
+        when(properties.selectShoppingProductIds(any())).thenReturn(List.of("P1"));
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "水光口红", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "WRONG", "9.90", 3)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "WRONG", "赠品", "冷杉红栗")));
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text()).isEqualTo("[]");
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    @ParameterizedTest
+    @CsvSource(value = {
+            "红茶冻||红茶冻|#03冷杉红栗 ⭐【NEW】冰透红茶冻",
+            "我想要红茶冻口红|口红|红茶冻|#03冷杉红栗 ⭐【NEW】冰透红茶冻",
+            "粉红棕口红|口红|粉红棕|#01乌木甜茶 ⭐【HOT】豆蔻粉红棕",
+            "我想要【粉红棕】+口红|口红|粉红棕|#01乌木甜茶 ⭐【HOT】豆蔻粉红棕",
+            "我要【#01乌木甜茶 ⭐【HOT】豆蔻粉红棕】口红|口红|#01乌木甜茶 ⭐【HOT】豆蔻粉红棕|#01乌木甜茶 ⭐【HOT】豆蔻粉红棕",
+            "我想要适中B款7CM=防螨天丝面料+3cm精梳S型黄麻+1cm泰国乳胶床垫|床垫|适中B款7CM=防螨天丝面料+3cm精梳S型黄麻+1cm泰国乳胶|适中B款7CM=防螨天丝面料+3cm精梳S型黄麻+1cm泰国乳胶",
+            "我想要【静音独立弹簧线径加粗 20cm适中】床垫|床垫|静音独立弹簧线径加粗 20cm适中|硬核支撑?静音独立弹簧线径加粗 20cm适中"
+    }, delimiter = '|')
+    void catalogPhraseKeepsTheSkuThatContainsTheRequestedText(String question, String subject,
+                                                              String fragment, String fullValue) {
+        message.setUserMessage(question);
+        String titleTerm = subject == null ? "口红" : subject;
+        String wantedSubject = subject == null ? "" : subject;
+        String wantedFragment = RequirementExtractor.normalized(fragment);
+        // 模拟目录只认可预期分界，检验从裸片段、连写到带符号的完整规格都能生成正确的查询参数。
+        when(properties.selectShoppingPhraseMatches(any())).thenAnswer(invocation -> {
+            ShoppingSkuPhraseQuery query = invocation.getArgument(0);
+            boolean namedVariant = query.terms().stream().anyMatch(term -> term.fragment().equals(wantedFragment)
+                    && term.subject().equals(wantedSubject));
+            return namedVariant ? List.of(new ShoppingSkuPhraseQuery.Match("P1", "MATCH", wantedFragment, wantedSubject)) : List.of();
+        });
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "目录中的" + titleTerm, "")));
+        // 同一商品放入一条更便宜的默认 SKU。出卡仍须保留命中规格的标识、价格和原始属性值。
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "DEFAULT", "1.00", 7), sku("P1", "MATCH", "59.90", 2)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "DEFAULT", "其他属性", "常规款"),
+                specification("P1", "MATCH", "自定义属性", fullValue)));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"P1\"]");
+        assertThat(answer.text()).contains("\"propertyValueIdHash\":\"MATCH\"", fullValue, "59.90").doesNotContain("DEFAULT");
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    @Test
+    void quotedVariantWithNoMatchingSkuDoesNotRecommendTheDefault() {
+        // 引号将色号设为明确条件，和商品词组合查不到时应直接回空卡片。
+        message.setUserMessage("我想要【红茶冻】床垫");
+        when(properties.selectShoppingPhraseMatches(any())).thenReturn(List.of());
+
+        assertThat(component.answer(message, execution, ignored -> {}).block().text()).isEqualTo("[]");
+        verifyNoInteractions(client, vectors, keywords, skus);
+    }
+
+    @Test
+    void catalogPhraseRetainsDistinctMatchingSizesAndChecksStockAndBudget() {
+        message.setUserMessage("我想要【静音独立弹簧】床垫，500元以内，有货");
+        // 模拟候选含缺货和超预算的规格，验证出卡阶段仍用此时读取的 SKU 价格与库存做二次检查。
+        when(properties.selectShoppingPhraseMatches(any())).thenReturn(List.of(
+                new ShoppingSkuPhraseQuery.Match("P1", "MATCH1", "静音独立弹簧", "床垫"),
+                new ShoppingSkuPhraseQuery.Match("P1", "MATCH2", "静音独立弹簧", "床垫"),
+                new ShoppingSkuPhraseQuery.Match("P1", "SOLDOUT", "静音独立弹簧", "床垫"),
+                new ShoppingSkuPhraseQuery.Match("P1", "EXPENSIVE", "静音独立弹簧", "床垫")));
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "床垫", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "MATCH1", "439.90", 1), sku("P1", "MATCH2", "499.90", 2),
+                sku("P1", "SOLDOUT", "399.00", 0), sku("P1", "EXPENSIVE", "699.00", 5)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "MATCH1", "材料", "静音独立弹簧120cm"),
+                specification("P1", "MATCH2", "材料", "静音独立弹簧135cm"),
+                specification("P1", "SOLDOUT", "材料", "静音独立弹簧"), specification("P1", "EXPENSIVE", "材料", "静音独立弹簧")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"P1\"]");
+        assertThat(answer.text()).contains("MATCH1", "MATCH2").doesNotContain("SOLDOUT", "EXPENSIVE");
+        verify(properties).selectShoppingPhraseMatches(argThat(query -> query.inStock()
+                && query.maxPrice().compareTo(new BigDecimal("500")) == 0
+                && query.terms().getFirst().subject().equals("床垫")));
+    }
+
+    @Test
+    void colorFragmentExtractedFromLongerRequestCanAlsoUseCatalogLookup() {
+        message.setUserMessage("帮我找款口红，想选冷杉红栗这个色号");
+        when(call.content()).thenReturn("""
+                {"intent":"PRODUCT_SEARCH","shopping":{"category":"口红","property":"颜色分类","value":"冷杉红栗"}}
+                """);
+        when(properties.selectShoppingProductIds(any())).thenReturn(List.of("P1"));
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "水光口红", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "MATCH", "9.90", 3)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "MATCH", "颜色分类", "#03冷杉红栗 冰透红茶冻")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.text()).contains("MATCH", "#03冷杉红栗 冰透红茶冻");
+        verify(call).content();
+        verifyNoInteractions(vectors, keywords);
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void catalogAndExactClothingSizeReturnAllVerifiedProductsInEitherMode(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        message.setUserMessage("我要XL码的女装");
+        var women = new SysCategory();
+        women.setCategoryId("WOMEN");
+        when(categories.findListByParam(any())).thenAnswer(invocation -> {
+            SysCategoryQuery query = invocation.getArgument(0);
+            return "女装".equals(query.getCategoryName()) ? List.of(women) : List.of();
+        });
+        when(properties.selectShoppingProductIds(any())).thenReturn(List.of("P1", "P2", "WRONG"));
+        when(rag.publishedProductReferences(List.of("P1", "P2", "WRONG"))).thenReturn(List.of("P1", "P2", "WRONG"));
+        when(products.findListByParam(any())).thenReturn(List.of(catalogProduct("P1", "针织衫", "WOMEN"),
+                catalogProduct("P2", "毛衣", "WOMEN"), catalogProduct("WRONG", "卫衣", "WOMEN")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("P1", "XL1", "39.90", 5), sku("P2", "XL2", "49.90", 8),
+                sku("WRONG", "XXL", "29.90", 6)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "XL1", "尺码", "XL"),
+                specification("P2", "XL2", "服装尺码", "xl 码"), specification("WRONG", "XXL", "尺码", "XXL")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.bizData()).isEqualTo("[\"P1\",\"P2\"]");
+        assertThat(answer.text()).contains("XL1", "XL2").doesNotContain("XXL");
+        verify(properties).selectShoppingProductIds(argThat(query -> query.categoryIds().contains("WOMEN")
+                && query.titleTerms().isEmpty() && !query.attributes().getFirst().fragment()
+                && query.attributes().getFirst().values().equals(List.of("xl", "xl码"))));
+        verifyNoInteractions(client, vectors, keywords);
     }
 
     @Test

@@ -102,6 +102,107 @@
 	 </where>
 	</sql>
 
+	<!--
+		已知规格的目录查询返回商品 ID。外层按在售状态和商品范围筛选，内层要求至少存在一条合格 SKU。
+		例如「绿色 XL 女装」的两个属性都要在同一条 SKU 上成立，只有绿色 L 和红色 XL 的商品无法通过。
+	-->
+	<select id="selectShoppingProductIds" resultType="java.lang.String">
+		SELECT p.product_id
+		FROM product_info p
+		WHERE p.status = #{query.onSaleStatus}
+		<if test="!query.categoryIds.isEmpty()">
+			AND (p.category_id IN
+			<foreach collection="query.categoryIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+			OR p.p_category_id IN
+			<foreach collection="query.categoryIds" item="id" open="(" separator="," close=")">#{id}</foreach>)
+		</if>
+		<if test="!query.titleTerms.isEmpty()">
+			AND <foreach collection="query.titleTerms" item="term" open="(" separator=" OR " close=")">
+				LOCATE(#{term}, LOWER(p.product_name)) &gt; 0
+			</foreach>
+		</if>
+		<!-- 价格、库存和每个属性子查询都关联这条 s 记录，不能跨规格凑齐条件。 -->
+		AND EXISTS (
+			SELECT 1 FROM product_sku s
+			WHERE s.product_id = p.product_id AND s.price &gt;= 0 AND s.property_value_id_hash &lt;&gt; ''
+			<if test="query.minPrice != null">AND s.price &gt;= #{query.minPrice}</if>
+			<if test="query.maxPrice != null">AND s.price &lt;= #{query.maxPrice}</if>
+			<if test="query.inStock">AND s.stock &gt; 0</if>
+			<foreach collection="query.attributes" item="attribute">
+				<!-- SKU 把属性值 ID 用连字符连接。转换成逗号列表后查完整成员，避免将较短 ID 当成另一条 ID 的一部分。 -->
+				AND EXISTS (
+					SELECT 1 FROM product_property_value v
+					WHERE v.product_id = s.product_id
+					AND FIND_IN_SET(v.property_value_id, REPLACE(s.property_value_ids, '-', ',')) &gt; 0
+					<if test="!attribute.names.isEmpty()">
+						AND LOWER(TRIM(v.property_name)) IN
+						<foreach collection="attribute.names" item="name" open="(" separator="," close=")">#{name}</foreach>
+					</if>
+					<!-- 片段查询通过 LOCATE 查连续文字。完整值查询允许规范化后的目录别名，例如 XL 和 XL 码。 -->
+					<choose>
+						<when test="attribute.fragment">
+							AND LOCATE(#{attribute.values[0]}, LOWER(v.property_value)) &gt; 0
+						</when>
+						<otherwise>
+							AND REPLACE(LOWER(TRIM(v.property_value)), ' ', '') IN
+							<foreach collection="attribute.values" item="value" open="(" separator="," close=")">#{value}</foreach>
+						</otherwise>
+					</choose>
+				)
+			</foreach>
+		)
+		ORDER BY p.product_id ASC
+		LIMIT #{query.limit}
+	</select>
+
+	<!--
+		在一次查询中验证问句的所有候选分界。terms 保存待验证组合，matches 保存同时通过商品归属和 SKU 绑定检查的行。
+		例如「红茶冻 / 口红」需要找到属性值含「红茶冻」的 SKU，并确认该 SKU 所属的商品符合「口红」。
+	-->
+	<select id="selectShoppingPhraseMatches" resultType="com.easymall.entity.query.ShoppingSkuPhraseQuery$Match">
+		<!-- 原话作为绑定参数传入。统一字符集和排序规则，以便同商城字段比较中文、字母和完整标点。 -->
+		WITH terms AS (
+			<foreach collection="query.terms" item="term" separator=" UNION ALL ">
+				SELECT CAST(#{term.fragment} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci AS fragment,
+				       CAST(#{term.canonicalSize} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci AS canonical_size,
+				       CAST(#{term.subject} AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_general_ci AS subject
+			</foreach>
+		), matches AS (
+			SELECT DISTINCT p.product_id, s.property_value_id_hash AS sku_hash, t.fragment, t.subject, s.stock,
+			       (t.fragment = LOWER(TRIM(v.property_value))) AS exact_value
+			FROM terms t
+			<!-- 普通目录值查连续片段。尺码候选检查完整值和等效写法，避免 XL 作为子串命中 XXL。 -->
+			JOIN product_property_value v ON (
+				(t.canonical_size = '' OR LOWER(TRIM(v.property_name)) NOT IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数'))
+				AND LOCATE(t.fragment, LOWER(v.property_value)) &gt; 0
+			) OR (
+				t.canonical_size &lt;&gt; '' AND LOWER(TRIM(v.property_name)) IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数')
+				AND (REPLACE(LOWER(TRIM(v.property_value)), ' ', '') IN (t.canonical_size, CONCAT(t.canonical_size, '码'))
+				     OR (t.canonical_size REGEXP '^[2-8]xl$'
+				         AND LOWER(TRIM(v.property_value)) REGEXP CONCAT('^x{', LEFT(t.canonical_size, 1), '}l[[:space:]]*码?$')))
+			)
+			JOIN product_info p ON p.product_id = v.product_id
+			<!-- 属性属于该商品仍需核对 SKU 的属性值 ID 列表，确保拿到能实际选购的规格组合。 -->
+			JOIN product_sku s ON s.product_id = v.product_id
+				AND FIND_IN_SET(v.property_value_id, REPLACE(s.property_value_ids, '-', ',')) &gt; 0
+			LEFT JOIN sys_category c ON c.category_id = p.category_id
+			LEFT JOIN sys_category pc ON pc.category_id = p.p_category_id
+			WHERE p.status = #{query.onSaleStatus} AND s.price &gt;= 0 AND s.property_value_id_hash &lt;&gt; ''
+			<!-- 单独查色号时商品词为空。带商品词时，允许命中标题中的词或直接分类、父分类的完整名称。 -->
+			AND (t.subject = '' OR LOCATE(t.subject, LOWER(p.product_name)) &gt; 0
+			     OR t.subject = LOWER(c.category_name) OR t.subject = LOWER(pc.category_name))
+			<if test="query.minPrice != null">AND s.price &gt;= #{query.minPrice}</if>
+			<if test="query.maxPrice != null">AND s.price &lt;= #{query.maxPrice}</if>
+			<if test="query.inStock">AND s.stock &gt; 0</if>
+		)
+		SELECT product_id, sku_hash, fragment, subject
+		FROM matches
+		<!-- 先比较完整值命中，再比较有商品词的分界和片段长度。同等证据下优先有货，最后按 ID 保持顺序稳定。 -->
+		ORDER BY exact_value DESC, (subject &lt;&gt; '') DESC, CHAR_LENGTH(fragment) DESC,
+		         (IFNULL(stock, 0) &gt; 0) DESC, product_id, sku_hash, subject
+		LIMIT #{query.limit}
+	</select>
+
 	<!-- 查询集合-->
 	<select id="selectList" resultMap="base_result_map" >
 		 SELECT <include refid="base_column_list" /> FROM product_property_value p <include refid="query_condition" />

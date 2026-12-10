@@ -1,7 +1,9 @@
 package com.easymall.service;
 
 import com.easymall.component.shopping.RequirementExtractor;
+import com.easymall.component.shopping.RequirementExtractor.CatalogSkuPhrase;
 import com.easymall.component.shopping.ShoppingRequirement;
+import com.easymall.component.shopping.ShoppingRequirement.Attribute;
 import com.easymall.component.shopping.ShoppingRequirement.Dimension;
 import com.easymall.component.shopping.ShoppingRequirement.Measurement;
 import com.easymall.entity.enums.ProductStatusEnum;
@@ -12,9 +14,12 @@ import com.easymall.entity.po.SysCategory;
 import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.entity.query.ProductPropertyValueQuery;
 import com.easymall.entity.query.ProductSkuQuery;
+import com.easymall.entity.query.ShoppingSkuPhraseQuery;
+import com.easymall.entity.query.ShoppingSkuQuery;
 import com.easymall.entity.query.SimplePage;
 import com.easymall.entity.query.SysCategoryQuery;
 import com.easymall.mappers.ProductPropertyValueMapper;
+import com.easymall.service.ProductSearchService.SkuKey;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +57,10 @@ public class ProductFactService {
     private static final List<String> CLOTHING_CATEGORY_NAMES = List.of("女装", "男装", "童装");
     // 每个分类限量读取候选，给发布状态和 SKU 校验预留一定筛选空间。
     private static final int CATALOG_CANDIDATES_PER_CATEGORY = 10;
+    // 规格查询先按实际绑定值筛选，再限制候选商品数，留出发布状态和二次校验的余量。
+    private static final int CATALOG_SKU_CANDIDATES = 50;
+    private static final Pattern LEADING_ASCII_WORD = Pattern.compile("^[a-z0-9]");
+    private static final Pattern TRAILING_ASCII_WORD = Pattern.compile("[a-z0-9]$");
     // 偏好的口语表达可对应商品资料中的同义写法。卡片仍会引用实际找到的词。
     private static final Map<String, List<String>> PREFERENCE_ALIASES = Map.of(
             "轻便", List.of("轻薄", "便携"),
@@ -179,6 +188,111 @@ public class ProductFactService {
     }
 
     /**
+     * 根据实际的商品分类或标题缩小范围，再按 SKU 绑定的属性值查候选。分类和规格同时存在时，先筛选再限量。
+     */
+    @Transactional(readOnly = true)
+    public List<String> catalogSkuCandidateIds(ShoppingRequirement requirement) {
+        if (requirement.attributes().isEmpty()) {
+            return List.of();
+        }
+        String category = requirement.category();
+        Set<String> categoryIds = catalogCategories(category);
+        if (categoryIds.isEmpty() && isClothingAlias(category)) {
+            return List.of();
+        }
+        // 找到商城分类时按分类 ID 限定商品。「口红」之类品类词未对应到目录分类时，可以用商品标题限定。
+        List<String> titleTerms = category == null || !categoryIds.isEmpty() ? List.of()
+                : LAPTOP_NAMES.contains(category) ? LAPTOP_NAMES : List.of(category);
+        var attributes = requirement.attributes().stream().map(ProductFactService::catalogAttribute).toList();
+        // SQL 此处只返回合格候选的商品 ID。调用方稍后复核发布状态，批量读取实时 SKU 并选取实际可展示的规格。
+        return propertyValueMapper.selectShoppingProductIds(new ShoppingSkuQuery(ProductStatusEnum.ON_SALE.getStatus(),
+                categoryIds, titleTerms, attributes, requirement.minPrice(), requirement.maxPrice(), requirement.inStock(),
+                CATALOG_SKU_CANDIDATES));
+    }
+
+    /**
+     * 验证属性片段和商品词的候选分界，并在同一个只读事务中回查实际 SKU。
+     * 例如「粉红棕 / 口红」命中 #01 后，以商品 ID 和 SKU 哈希定位 #01 规格，再核对实时规格、价格和库存。
+     *
+     * @param phrase 候选分界及预算、库存等要求
+     * @param publishedProducts 将候选商品 ID 过滤为索引版本已发布商品的回调
+     * @return 最优有效分界下的所有已核验 SKU，同一商品命中不同尺寸时各自保留
+     */
+    @Transactional(readOnly = true)
+    public List<ProductMatch> matchCatalogPhrase(CatalogSkuPhrase phrase, Function<List<String>, List<String>> publishedProducts) {
+        var constraints = phrase.constraints();
+        var query = new ShoppingSkuPhraseQuery(phrase.terms(), ProductStatusEnum.ON_SALE.getStatus(),
+                constraints.minPrice(), constraints.maxPrice(), constraints.inStock(), CATALOG_SKU_CANDIDATES);
+        // SQL 先核对真实绑定关系，并依次按完整属性值、商品词及片段长度等证据给候选排序。
+        var hits = propertyValueMapper.selectShoppingPhraseMatches(query);
+        if (hits.isEmpty()) {
+            return List.of();
+        }
+        // 发布状态以商品为单位批量检查，最终匹配以 SKU 为单位。用双键索引，避免同商品的默认 SKU 替换命中规格。
+        var published = publishedProducts.apply(hits.stream().map(ShoppingSkuPhraseQuery.Match::productId).distinct().toList());
+        Map<SkuKey, ProductMatch> bySku = matchSkus(published, constraints).stream().collect(Collectors.toMap(
+                match -> new SkuKey(match.card().productId(), match.card().propertyValueIdHash()), Function.identity()));
+        var eligible = new LinkedHashSet<ProductMatch>();
+        ShoppingSkuPhraseQuery.Match best = null;
+        for (var hit : hits) {
+            var match = bySku.get(new SkuKey(hit.productId(), hit.skuHash()));
+            // SQL 命中是候选。最终还须找到通过实时价格、库存校验的同一 SKU，并用 Java 复核它实际绑定的属性文字。
+            if (match == null || !matchesPhraseFragment(match.card().specifications(), hit.fragment())) {
+                continue;
+            }
+            if (best == null) {
+                // 由于候选已经排序，第一条通过复核的记录对应本轮采用的分界。
+                best = hit;
+            }
+            // 保留该分界下的多个 SKU，例如同款床垫的不同尺寸。不要混入用更短片段或不同商品词命中的结果。
+            if (hit.fragment().equals(best.fragment()) && hit.subject().equals(best.subject())) {
+                eligible.add(match);
+            }
+        }
+        return List.copyOf(eligible);
+    }
+
+    /**
+     * 常规属性允许连续文字片段。英文或数字位于片段边缘时，按词边界区分 7CM 和 17CM 等规格。
+     * 尺码用完整值核对，因此 XL 不会命中 XXL。
+     */
+    private static boolean matchesPhraseFragment(List<Specification> specs, String fragment) {
+        String left = LEADING_ASCII_WORD.matcher(fragment).find() ? "(?<![a-z0-9])" : "";
+        String right = TRAILING_ASCII_WORD.matcher(fragment).find() ? "(?![a-z0-9])" : "";
+        // 用户输入按字面匹配。Pattern.quote 会保留「+」「*」「?」等字符的原义，边界检查只加在英文或数字一侧。
+        Pattern literal = Pattern.compile(left + Pattern.quote(fragment) + right);
+        String size = normalizedAttributeValue("尺码", fragment);
+        return specs.stream().anyMatch(spec -> "尺码".equals(normalizedPropertyName(spec.name()))
+                ? normalizedAttributeValue("尺码", spec.value()).equals(size)
+                : literal.matcher(normalized(spec.value())).find());
+    }
+
+    /**
+     * SQL 候选同时容纳商城历史别名及常见的尺码后缀，出卡前仍用 Java 的完整规格规则复核。
+     */
+    private static ShoppingSkuQuery.Attribute catalogAttribute(Attribute attribute) {
+        String property = attribute.property();
+        List<String> names = switch (property) {
+            case "" -> List.of();
+            case "颜色" -> List.of("颜色", "颜色分类");
+            case "尺码" -> List.of("尺码", "鞋码", "服装尺码", "衣服尺码", "码数");
+            default -> List.of(property);
+        };
+        String value = attribute.value();
+        if (!"尺码".equals(property) || attribute.fragment()) {
+            return new ShoppingSkuQuery.Attribute(names, List.of(attribute.fragment() ? value : value.replace(" ", "")),
+                    attribute.fragment());
+        }
+        var values = new ArrayList<>(List.of(value, value + "码"));
+        if (value.matches("[2-8]xl")) {
+            String alternate = "x".repeat(Character.digit(value.charAt(0), 10)) + "l";
+            values.add(alternate);
+            values.add(alternate + "码");
+        }
+        return new ShoppingSkuQuery.Attribute(names, values, false);
+    }
+
+    /**
      * 将品类词转换成数据库里的分类 ID。「衣服」按女装、男装、童装分别查找，
      * 其他品类按原分类名称查询。保留平铺结果和查找顺序，方便后续逐个分类补充候选。
      *
@@ -300,12 +414,12 @@ public class ProductFactService {
         }
         // 检查品牌
         if (requirement.brand() != null && !name.contains(requirement.brand())
-                && !matchesAttribute(specs, "品牌", requirement.brand())) {
+                && !matchesAttribute(specs, new Attribute("品牌", requirement.brand()))) {
             return null;
         }
-        // specs 来自当前 SKU 关联的属性值 ID。每条需求都要在这份规格中找到同名且同值的一项。
+        // specs 来自当前 SKU 关联的属性值 ID。每条需求都要在这份规格中找到依据。
         // 例如商品同时有绿色 2XL 和红色 XL，两条规格都不能满足「绿色 XL」。
-        if (!requirement.attributes().stream().allMatch(attribute -> matchesAttribute(specs, attribute.property(), attribute.value()))) {
+        if (!requirement.attributes().stream().allMatch(attribute -> matchesAttribute(specs, attribute))) {
             return null;
         }
         // 检查规格
@@ -347,11 +461,13 @@ public class ProductFactService {
     }
 
     /**
-     * 在当前 SKU 关联的属性中核对名称和值。目录里的功能配置、刀头数量等自定义属性也走这条规则。
+     * 在当前 SKU 关联的属性中核对名称和值。款名片段可以命中完整的口红色号，尺码等完整值仍精确比较。
      */
-    private static boolean matchesAttribute(List<Specification> specs, String property, String value) {
-        return specs.stream().anyMatch(spec -> normalizedPropertyName(spec.name()).equals(property)
-                && normalizedAttributeValue(property, spec.value()).equals(value));
+    private static boolean matchesAttribute(List<Specification> specs, Attribute attribute) {
+        return specs.stream().filter(spec -> attribute.property().isEmpty()
+                        || normalizedPropertyName(spec.name()).equals(attribute.property()))
+                .map(spec -> normalizedAttributeValue(attribute.property(), spec.value()))
+                .anyMatch(actual -> attribute.fragment() ? actual.contains(attribute.value()) : actual.equals(attribute.value()));
     }
 
     /**

@@ -104,7 +104,7 @@ public class ChatComponent {
     private boolean modelLogSummary;
 
     /**
-     * 明确的分类浏览直接读取商城目录，其他请求根据结构化意图选择回答分支。
+     * 明确的分类浏览和能从目录确认的短规格问法直接读取商城目录，其他请求根据结构化意图选择回答分支。
      * 每个耗时阶段由执行器检查持久化状态和剩余时间。
      *
      * @param message 已保存的用户消息
@@ -118,17 +118,25 @@ public class ChatComponent {
         return stages.blocking(message, execution, Phase.QUERY, () -> historyContext.load(message))
                 .flatMap(history -> {
                     var followUp = ShoppingFollowUp.resolve(message.getUserMessage(), history);
-                    //获取到用户发送的信息是否包含分类浏览
-                    String category = followUp.usesHistory() ? null : RequirementExtractor.catalogBrowseName(followUp.question());
-                    if (category == null) {
+                    String question = followUp.question();
+                    // 「还是刚才那款」等追问应继续使用历史商品范围。只有独立问句才尝试下面三种目录解释。
+                    // 分类是完整分类名，规格请求已有属性条件，短语请求则保留「属性片段 + 商品词」的候选分界。
+                    String category = followUp.usesHistory() ? null : RequirementExtractor.catalogBrowseName(question);
+                    // 获取SKU请求
+                    var skuRequest = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuRequest(question);
+                    // 获取SKU短语
+                    var skuPhrase = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuPhrase(question);
+                    //如果分类、规格请求和短语都不存在，则根据意图模型回答
+                    if (category == null && skuRequest == null && skuPhrase == null) {
                         return answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp);
                     }
-                    //按照分类查询商品Id，但如果超出时间10秒则显示超时
+                    // 目录查询使用查询阶段的超时和取消控制。只有返回 Optional.empty() 时，才继续调用意图模型。
                     return stages.blocking(message, execution, Phase.QUERY,
-                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> browseCatalog(category)))
-                            // 如果返回结果的查询结果卡片不为空，则返回卡片，否则返回意图识别
-                            // map 把已有的 Answer 包成 Mono 直接返回，只有 Optional 为空时，才执行 orElseGet 里的意图识别逻辑
+                                    // 分类查询看截取到的分类能否直接返回商品结果
+                                    // 并有10秒的查询时间，如果超过10秒则查询超时
+                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> browseRequestedCatalog(category, skuRequest, skuPhrase)))
                             .flatMap(result -> result.map(Mono::just).orElseGet(() ->
+                                    // 如果根据分类查询的商品结果为null，则继续使用意图模型回答
                                     answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp)));
                 });
     }
@@ -169,6 +177,68 @@ public class ChatComponent {
 
             return productAnswer(cards);
         });
+    }
+
+    /**
+     * 引号明确标注了规格时直接查该片段，其余问法可依次由分类、已提取的规格和目录分界给出结果。
+     * 这里区分「目录没有给出答案」和「已确认指定规格没有匹配项」，后者仍会返回一条空商品卡片回答。
+     *
+     * @param category 从「找女装」一类请求中识别出的完整分类名，可为空
+     * @param skuRequest 规则能够直接提取的规格请求，可为空
+     * @param skuPhrase 需要目录验证的规格片段及分界，可为空
+     * @return 已确定的目录答案，包括空卡片。为空 Optional 时由意图识别继续处理
+     */
+    private Optional<Answer> browseRequestedCatalog(String category, RequirementExtractor.CatalogSkuRequest skuRequest,
+                                                       RequirementExtractor.CatalogSkuPhrase skuPhrase) {
+        if (skuPhrase != null && skuPhrase.quoted()) {
+            // 「【红茶冻】床垫」已经明确指定片段和商品。没有匹配时直接回答无结果，避免又推荐床垫默认款。
+            return Optional.of(browseCatalogPhrase(skuPhrase).orElseGet(() -> productAnswer(List.of())));
+        }
+        // 尝试分类查询
+        Optional<Answer> catalog = category == null ? Optional.empty() : browseCatalog(category);
+        if (catalog.isPresent()) {
+            // 目录里存在这个分类就已经给出了答案，分类无可售商品时也会返回装有空卡片的 Answer。
+            return catalog;
+        }
+        // 尝试规格查询
+        Optional<Answer> variants = skuRequest == null ? Optional.empty() : browseCatalogSkus(skuRequest.requirement());
+        if (variants.isPresent()) {
+            return variants;
+        }
+        // 属性名已明确给出时，不能通过另一个属性下的同名值产生结果。
+        boolean namedProperty = skuRequest != null && skuRequest.explicit()
+                && skuRequest.requirement().attributes().stream().anyMatch(attribute -> !attribute.property().isEmpty());
+        if (!namedProperty && skuPhrase != null) {
+            // 未指定属性名时可让目录确认这些候选分界。若都没有依据，仍可走常规导购识别。
+            variants = browseCatalogPhrase(skuPhrase);
+        }
+        return skuRequest != null && skuRequest.explicit() ? variants.or(() -> Optional.of(productAnswer(List.of()))) : variants;
+    }
+
+    /**
+     * 用真实命中的 SKU 生成卡片。同一床垫的两个尺寸都匹配时，可以各自出卡并带上对应的规格哈希。
+     * 商品详情页据卡片哈希预选规格，价格和库存也来自这同一条 SKU。
+     */
+    private Optional<Answer> browseCatalogPhrase(RequirementExtractor.CatalogSkuPhrase phrase) {
+        var matches = productFacts.matchCatalogPhrase(phrase, ragDataTask::publishedProductReferences);
+        var cards = matches.stream().map(ProductMatch::card).toList();
+        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, phrase.constraints())));
+    }
+
+    /**
+     * 按目录规格查候选，重新核对发布状态和实时 SKU 数据。只有最终通过校验的商品才生成卡片。
+     */
+    private Optional<Answer> browseCatalogSkus(ShoppingRequirement requirement) {
+        List<String> ids = productFacts.catalogSkuCandidateIds(requirement);
+        if (ids.isEmpty()) {
+            return Optional.empty();
+        }
+        List<String> published = ragDataTask.publishedProductReferences(ids);
+        // 按款名或色号片段查询时，同一商品可能有多个符合的尺寸，保留每条实际匹配的 SKU。
+        var matches = requirement.attributes().stream().anyMatch(ShoppingRequirement.Attribute::fragment)
+                ? productFacts.matchSkus(published, requirement) : matchProductCards(published, requirement);
+        var cards = matches.stream().map(ProductMatch::card).toList();
+        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, requirement)));
     }
 
     /**
@@ -302,13 +372,32 @@ public class ChatComponent {
             return Mono.just(Answer.askProductTarget());
         }
 
-        // 步骤 18 的独立分类直查和追问先处理。普通导购依配置使用混合模式或原向量模式。
+        // 模型提取的纯规格请求也可查目录。先筛选 SKU 再限制候选，避免分类内第二件匹配商品被向量排名漏掉。
+        // 带用途或偏好的请求保留原有相关性排序；有历史引用的请求继续按本轮引用范围处理。
+        if (!followUp.usesHistory() && !requirement.attributes().isEmpty()
+                && requirement.purpose() == null && requirement.preferences().isEmpty()) {
+            // 尝试分类查询，并设置分类查询的超时时间为 10 秒
+            return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> browseCatalogSkus(requirement)))
+                    // 如果没有分类查询结果，则使用混合模式查询
+                    .flatMap(result -> result.map(Mono::just).orElseGet(() -> searchByMode(message, execution, intent, followUp, requirement)));
+        }
+        return searchByMode(message, execution, intent, followUp, requirement);
+    }
+
+    /**
+     * 无法仅按目录回答的导购请求，按运行配置执行关键词加向量召回或单独向量召回。
+     */
+    private Mono<Answer> searchByMode(AgentMessage message, Execution execution, IntentResult intent,
+                                     ShoppingFollowUp followUp, ShoppingRequirement requirement) {
+        // 如果设定的检索模式为混合模式，则先向量召回，再关键词过滤(后续确定的检索模式都会混合检索)
+        // 混合模式先向量召回，再关键词过滤
         if (shoppingSearchProperties.getRetrievalMode() == RetrievalMode.HYBRID) {
             return searchHybrid(message, execution, intent.data(), requirement, followUp);
         }
 
         // 预算问法与混合模式共用清理规则。「20元以下的鱼竿」和「20块钱以下的鱼竿」都用商品词召回。
         // 金额、库存和规格继续保留在 requirement 中，由事实服务使用同一条 SKU 的数据校验。
+        String question = followUp.question();
         String cleaned = requirement.hasPriceConstraint() ? RequirementExtractor.retrievalText(question, requirement)
                 : RequirementExtractor.productSearchQuery(question, requirement);
         String searchQuery = cleaned.isBlank() ? question : cleaned;
