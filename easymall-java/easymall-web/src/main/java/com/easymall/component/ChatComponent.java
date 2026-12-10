@@ -181,6 +181,7 @@ public class ChatComponent {
 
     /**
      * 引号明确标注了规格时直接查该片段，其余问法可依次由分类、已提取的规格和目录分界给出结果。
+     * 完整尺寸和明确的口语并列条件也会优先查目录，例如「深灰色、带静音弹簧的床垫」。
      * 这里区分「目录没有给出答案」和「已确认指定规格没有匹配项」，后者仍会返回一条空商品卡片回答。
      *
      * @param category 从「找女装」一类请求中识别出的完整分类名，可为空
@@ -190,8 +191,10 @@ public class ChatComponent {
      */
     private Optional<Answer> browseRequestedCatalog(String category, RequirementExtractor.CatalogSkuRequest skuRequest,
                                                        RequirementExtractor.CatalogSkuPhrase skuPhrase) {
-        if (skuPhrase != null && skuPhrase.quoted()) {
-            // 「【红茶冻】床垫」已经明确指定片段和商品。没有匹配时直接回答无结果，避免又推荐床垫默认款。
+        // 如果有明确的 SKU 请求，则优先使用目录查询
+        if (skuPhrase != null && skuPhrase.hasFixedSkuConditions()) {
+            // 完整长宽、引号和明确的并列规格都能直接查询。无合格 SKU 时应回空卡片，避免后续只应用部分条件。
+            // 包在 Optional 中的空卡片已是本轮答案。直接返回它可以保留用户原本的所有限制。
             return Optional.of(browseCatalogPhrase(skuPhrase).orElseGet(() -> productAnswer(List.of())));
         }
         // 尝试分类查询

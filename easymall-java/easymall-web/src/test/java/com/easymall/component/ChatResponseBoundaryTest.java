@@ -494,6 +494,148 @@ class ChatResponseBoundaryTest {
                 && query.terms().getFirst().subject().equals("床垫")));
     }
 
+    private static final String PREMIUM_MATTRESS = "尊享环保抑菌竹炭分区静音布袋弹簧+3E棕 22cm厚偏硬";
+
+    // 同一款规格分别用带引号和无引号的问法表达，尺寸使用厘米、毫米或米。预算为 898 元时应排除 899 元的 SKU。
+    @ParameterizedTest
+    @CsvSource(value = {
+            "VECTOR|我想要120x190cm 【" + PREMIUM_MATTRESS + "】 的床垫|true",
+            "HYBRID|我想要120x190cm的" + PREMIUM_MATTRESS + "的床垫|true",
+            "HYBRID|我想要120x190cm的" + PREMIUM_MATTRESS + "的床垫。899元以内|true",
+            "VECTOR|我要【" + PREMIUM_MATTRESS + "】【1.2m×1.9m】床垫，899元以内，还要有货|true",
+            "HYBRID|我要【" + PREMIUM_MATTRESS + "】床垫，尺寸1200mm×1900mm，899元以内，有货|true",
+            "HYBRID|我想要120x190cm的" + PREMIUM_MATTRESS + "的床垫，898元以内|false"
+    }, delimiter = '|')
+    void entireSizeLongLabelAndBudgetMustBelongToTheSameSku(RetrievalMode mode, String question, boolean expectMatch) {
+        shoppingSearch.setRetrievalMode(mode);
+        message.setUserMessage(question);
+        String fragment = RequirementExtractor.normalized(PREMIUM_MATTRESS);
+        // 模拟候选同时含另一个尺寸和另一个款式，复核阶段必须把它们都排除。
+        when(properties.selectShoppingPhraseMatches(any())).thenAnswer(invocation -> {
+            ShoppingSkuPhraseQuery query = invocation.getArgument(0);
+            boolean requestedVariant = query.terms().stream().anyMatch(term -> term.fragment().equals(fragment)
+                    && term.subject().equals("床垫"));
+            if (!requestedVariant) {
+                return List.of();
+            }
+            return List.of(new ShoppingSkuPhraseQuery.Match("P1", "MATCH190", fragment, "床垫"),
+                    new ShoppingSkuPhraseQuery.Match("P1", "WRONG200", fragment, "床垫"),
+                    new ShoppingSkuPhraseQuery.Match("P1", "WRONGSTYLE", fragment, "床垫"));
+        });
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "席梦思床垫", "")));
+        var match = sku("P1", "MATCH190", "899.00", 100);
+        match.setPropertyValueIds("VALUEMATERIAL-VALUESIZE190");
+        var wrongSize = sku("P1", "WRONG200", "899.00", 100);
+        wrongSize.setPropertyValueIds("VALUEMATERIAL-VALUESIZE200");
+        var wrongStyle = sku("P1", "WRONGSTYLE", "499.00", 100);
+        wrongStyle.setPropertyValueIds("VALUEOTHER-VALUESIZE190");
+        when(skus.findListByParam(any())).thenReturn(List.of(match, wrongSize, wrongStyle));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "MATERIAL", "颜色", PREMIUM_MATTRESS),
+                specification("P1", "SIZE190", "尺寸", "1200mm*1900mm"),
+                specification("P1", "SIZE200", "尺寸", "120x200CM"),
+                specification("P1", "OTHER", "颜色", "普通款")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        if (expectMatch) {
+            assertThat(answer.text()).contains("MATCH190", "1200mm*1900mm", "899.00").doesNotContain("WRONG200", "WRONGSTYLE");
+        } else {
+            assertThat(answer.text()).isEqualTo("[]");
+        }
+        // 参数里只有一组长宽。颜色长标签里的 22cm 留在主片段，且 120×200cm 不会命中尺寸规则。
+        verify(properties).selectShoppingPhraseMatches(argThat(query -> query.dimensionPatterns().size() == 1
+                && java.util.regex.Pattern.compile(query.dimensionPatterns().getFirst()).matcher("120x190cm").find()
+                && !java.util.regex.Pattern.compile(query.dimensionPatterns().getFirst()).matcher("120x200cm").find()
+                && (question.contains("以内") == (query.maxPrice() != null))
+                && (question.contains("有货") == query.inStock())));
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    @Test
+    void quotedAttributesAreCombinedWithAndInsteadOfMatchingDifferentSkus() {
+        // 第一段引号是主规格，第二段是同一条 SKU 必须满足的附加规格，白色弹簧款应被滤掉。
+        message.setUserMessage("我想要【静音弹簧】和【深灰色】床垫，500元以内，有货");
+        when(properties.selectShoppingPhraseMatches(any())).thenReturn(List.of(
+                new ShoppingSkuPhraseQuery.Match("P1", "MATCH", "静音弹簧", "床垫"),
+                new ShoppingSkuPhraseQuery.Match("P1", "DIFFERENT_COLOR", "静音弹簧", "床垫")));
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "床垫", "")));
+        var match = sku("P1", "MATCH", "499.00", 10);
+        match.setPropertyValueIds("VALUEMATERIAL-VALUEGRAY");
+        var wrong = sku("P1", "DIFFERENT_COLOR", "399.00", 10);
+        wrong.setPropertyValueIds("VALUEMATERIAL-VALUEWHITE");
+        when(skus.findListByParam(any())).thenReturn(List.of(match, wrong));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "MATERIAL", "配置", "静音弹簧"),
+                specification("P1", "GRAY", "颜色", "深灰色"), specification("P1", "WHITE", "颜色", "白色")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        assertThat(answer.text()).contains("\"propertyValueIdHash\":\"MATCH\"").doesNotContain("DIFFERENT_COLOR");
+        verify(properties).selectShoppingPhraseMatches(argThat(query -> query.terms().getFirst().subject().equals("床垫")
+                && query.requiredAttributes().getFirst().fragment().equals("深灰色") && query.inStock()));
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    // 覆盖商品放在前面或后面、属性有停顿或连写，以及正确配色与配置缺货的情况。
+    @ParameterizedTest
+    @CsvSource(value = {
+            "VECTOR|我要深灰色、带静音弹簧的床垫，500元以内，有货|true",
+            "HYBRID|帮我找一张床垫，深灰色，还要带静音弹簧，500元以内，要有货|true",
+            "HYBRID|我要一张深灰色带静音弹簧的床垫，500元以内，有货|true",
+            "HYBRID|我想要深灰色、带静音弹簧、500元以内、有货的床垫|true",
+            "VECTOR|我想要深灰色和静音弹簧的床垫，500元以内，有货|true",
+            "HYBRID|帮我找床垫，深灰色，静音弹簧，500元以内，有货|true",
+            "VECTOR|我要静音弹簧，深灰色，床垫，500元以内，有货|true",
+            "HYBRID|我想要深灰色静音弹簧的床垫，500元以内，有货|true",
+            "HYBRID|我要深灰色还带静音弹簧的床垫，500元以内，有货|false"
+    }, delimiter = '|')
+    void ordinaryShoppingSentencesRequireEverySpokenAttributeOnTheSameSku(RetrievalMode mode, String question,
+                                                                         boolean expectMatch) {
+        shoppingSearch.setRetrievalMode(mode);
+        message.setUserMessage(question);
+        // 召回即使给出同款其他 SKU，颜色、配置、预算及库存也必须在选中的 SKU 上同时成立。
+        when(properties.selectShoppingPhraseMatches(any())).thenAnswer(invocation -> {
+            ShoppingSkuPhraseQuery query = invocation.getArgument(0);
+            // 目录只接受「床垫」作为商品词。首尾词都可作商品词时，用该分界返回测试候选。
+            return query.terms().stream().filter(term -> term.subject().equals("床垫")).findFirst().stream()
+                    .flatMap(term -> List.of("EXACT", "WRONG_MATERIAL", "WRONG_COLOR").stream()
+                            .map(hash -> new ShoppingSkuPhraseQuery.Match("P1", hash, term.fragment(), term.subject())))
+                    .toList();
+        });
+        when(rag.publishedProductReferences(List.of("P1"))).thenReturn(List.of("P1"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("P1", "床垫", "")));
+        var exact = sku("P1", "EXACT", "499.00", expectMatch ? 10 : 0);
+        exact.setPropertyValueIds("VALUEGRAY-VALUESPRING");
+        var otherMaterial = sku("P1", "WRONG_MATERIAL", "300.00", 10);
+        otherMaterial.setPropertyValueIds("VALUEGRAY-VALUEFOAM");
+        var otherColor = sku("P1", "WRONG_COLOR", "300.00", 10);
+        otherColor.setPropertyValueIds("VALUEWHITE-VALUESPRING");
+        when(skus.findListByParam(any())).thenReturn(List.of(exact, otherMaterial, otherColor));
+        when(properties.selectList(any())).thenReturn(List.of(specification("P1", "GRAY", "颜色", "深灰色"),
+                specification("P1", "WHITE", "颜色", "白色"), specification("P1", "SPRING", "配置", "静音弹簧"),
+                specification("P1", "FOAM", "配置", "海绵")));
+
+        ChatComponent.Answer answer = component.answer(message, execution, ignored -> {}).block();
+
+        if (expectMatch) {
+            assertThat(answer.text()).contains("\"propertyValueIdHash\":\"EXACT\"")
+                    .doesNotContain("WRONG_MATERIAL", "WRONG_COLOR");
+        } else {
+            assertThat(answer.text()).isEqualTo("[]");
+        }
+        var captured = ArgumentCaptor.forClass(ShoppingSkuPhraseQuery.class);
+        verify(properties).selectShoppingPhraseMatches(captured.capture());
+        var query = captured.getValue();
+        var matchedTerm = query.terms().stream().filter(term -> term.subject().equals("床垫")).findFirst().orElseThrow();
+        // 语序可改变谁是主片段，最终提交给同一条 SKU 的两个条件必须都是用户指定的值。
+        assertThat(List.of(matchedTerm.fragment(), query.requiredAttributes().getFirst().fragment()))
+                .containsExactlyInAnyOrder("深灰色", "静音弹簧");
+        assertThat(query.inStock()).isTrue();
+        assertThat(query.maxPrice()).isEqualByComparingTo("500");
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
     @Test
     void colorFragmentExtractedFromLongerRequestCanAlsoUseCatalogLookup() {
         message.setUserMessage("帮我找款口红，想选冷杉红栗这个色号");

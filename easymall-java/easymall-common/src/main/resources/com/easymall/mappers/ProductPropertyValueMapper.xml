@@ -156,8 +156,25 @@
 	</select>
 
 	<!--
+		主片段和附加片段复用这一段判断。主片段用 t 表的列，附加片段用 foreach 当前项的绑定参数。
+		include 传入的是 mapper 固定的列名或占位符，用户文字通过绑定参数传入。
+		普通属性用 LOCATE 查连续文字。识别为尺码时，尺码类属性按标准值比较，兼容 XL 码、2XL 和 XXL 等目录写法。
+	-->
+	<sql id="shoppingPhraseValueMatches">
+		(
+			((${size} = '' OR LOWER(TRIM(v.property_name)) NOT IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数'))
+			 AND LOCATE(${fragment}, LOWER(v.property_value)) &gt; 0)
+			OR (${size} &lt;&gt; '' AND LOWER(TRIM(v.property_name)) IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数')
+			    AND (REPLACE(LOWER(TRIM(v.property_value)), ' ', '') IN (${size}, CONCAT(${size}, '码'))
+			         OR (${size} REGEXP '^[2-8]xl$'
+			             AND LOWER(TRIM(v.property_value)) REGEXP CONCAT('^x{', LEFT(${size}, 1), '}l[[:space:]]*码?$'))))
+		)
+	</sql>
+
+	<!--
 		在一次查询中验证问句的所有候选分界。terms 保存待验证组合，matches 保存同时通过商品归属和 SKU 绑定检查的行。
 		例如「红茶冻 / 口红」需要找到属性值含「红茶冻」的 SKU，并确认该 SKU 所属的商品符合「口红」。
+		口语的其他规格与整组尺寸经同一条 s 记录逐项核对。完整条件应用完后再排序和限量。
 	-->
 	<select id="selectShoppingPhraseMatches" resultType="com.easymall.entity.query.ShoppingSkuPhraseQuery$Match">
 		<!-- 原话作为绑定参数传入。统一字符集和排序规则，以便同商城字段比较中文、字母和完整标点。 -->
@@ -172,15 +189,11 @@
 			       (t.fragment = LOWER(TRIM(v.property_value))) AS exact_value
 			FROM terms t
 			<!-- 普通目录值查连续片段。尺码候选检查完整值和等效写法，避免 XL 作为子串命中 XXL。 -->
-			JOIN product_property_value v ON (
-				(t.canonical_size = '' OR LOWER(TRIM(v.property_name)) NOT IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数'))
-				AND LOCATE(t.fragment, LOWER(v.property_value)) &gt; 0
-			) OR (
-				t.canonical_size &lt;&gt; '' AND LOWER(TRIM(v.property_name)) IN ('尺码', '鞋码', '服装尺码', '衣服尺码', '码数')
-				AND (REPLACE(LOWER(TRIM(v.property_value)), ' ', '') IN (t.canonical_size, CONCAT(t.canonical_size, '码'))
-				     OR (t.canonical_size REGEXP '^[2-8]xl$'
-				         AND LOWER(TRIM(v.property_value)) REGEXP CONCAT('^x{', LEFT(t.canonical_size, 1), '}l[[:space:]]*码?$')))
-			)
+			JOIN product_property_value v ON
+			<include refid="shoppingPhraseValueMatches">
+				<property name="fragment" value="t.fragment"/>
+				<property name="size" value="t.canonical_size"/>
+			</include>
 			JOIN product_info p ON p.product_id = v.product_id
 			<!-- 属性属于该商品仍需核对 SKU 的属性值 ID 列表，确保拿到能实际选购的规格组合。 -->
 			JOIN product_sku s ON s.product_id = v.product_id
@@ -194,6 +207,33 @@
 			<if test="query.minPrice != null">AND s.price &gt;= #{query.minPrice}</if>
 			<if test="query.maxPrice != null">AND s.price &lt;= #{query.maxPrice}</if>
 			<if test="query.inStock">AND s.stock &gt; 0</if>
+			<!--
+				foreach 为每个额外片段生成 AND EXISTS。每项都关联外层 SKU s 的属性值 ID 列表。
+				例如同款床垫只有深灰色海绵款和白色弹簧款时，两条 SKU 都无法满足「深灰色且带弹簧」。
+			-->
+			<foreach collection="query.requiredAttributes" item="attribute">
+				AND EXISTS (
+					SELECT 1 FROM product_property_value v
+					WHERE v.product_id = s.product_id
+					AND FIND_IN_SET(v.property_value_id, REPLACE(s.property_value_ids, '-', ',')) &gt; 0
+					AND <include refid="shoppingPhraseValueMatches">
+						<property name="fragment" value="#{attribute.fragment}"/>
+						<property name="size" value="#{attribute.canonicalSize}"/>
+					</include>
+				)
+			</foreach>
+			<!--
+				REGEXP_LIKE 比较整个尺寸组合，例如「120×190cm」可匹配「1200mm*1900mm」。
+				每组尺寸要从 d 的同一个属性值中取得，120 和 190 不会分别取自两个字段。
+			-->
+			<foreach collection="query.dimensionPatterns" item="dimensions">
+				AND EXISTS (
+					SELECT 1 FROM product_property_value d
+					WHERE d.product_id = s.product_id
+					AND FIND_IN_SET(d.property_value_id, REPLACE(s.property_value_ids, '-', ',')) &gt; 0
+					AND REGEXP_LIKE(LOWER(d.property_value), #{dimensions})
+				)
+			</foreach>
 		)
 		SELECT product_id, sku_hash, fragment, subject
 		FROM matches

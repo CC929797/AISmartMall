@@ -213,6 +213,7 @@ public class ProductFactService {
     /**
      * 验证属性片段和商品词的候选分界，并在同一个只读事务中回查实际 SKU。
      * 例如「粉红棕 / 口红」命中 #01 后，以商品 ID 和 SKU 哈希定位 #01 规格，再核对实时规格、价格和库存。
+     * 有多个口语属性或整组尺寸时，直接用这条 SKU 的规格列表逐项复核，价格与库存也套用同一条 SKU 的条件。
      *
      * @param phrase 候选分界及预算、库存等要求
      * @param publishedProducts 将候选商品 ID 过滤为索引版本已发布商品的回调
@@ -221,7 +222,8 @@ public class ProductFactService {
     @Transactional(readOnly = true)
     public List<ProductMatch> matchCatalogPhrase(CatalogSkuPhrase phrase, Function<List<String>, List<String>> publishedProducts) {
         var constraints = phrase.constraints();
-        var query = new ShoppingSkuPhraseQuery(phrase.terms(), ProductStatusEnum.ON_SALE.getStatus(),
+        var query = new ShoppingSkuPhraseQuery(phrase.terms(), phrase.requiredAttributes(), phrase.dimensionPatterns(),
+                ProductStatusEnum.ON_SALE.getStatus(),
                 constraints.minPrice(), constraints.maxPrice(), constraints.inStock(), CATALOG_SKU_CANDIDATES);
         // SQL 先核对真实绑定关系，并依次按完整属性值、商品词及片段长度等证据给候选排序。
         var hits = propertyValueMapper.selectShoppingPhraseMatches(query);
@@ -232,12 +234,22 @@ public class ProductFactService {
         var published = publishedProducts.apply(hits.stream().map(ShoppingSkuPhraseQuery.Match::productId).distinct().toList());
         Map<SkuKey, ProductMatch> bySku = matchSkus(published, constraints).stream().collect(Collectors.toMap(
                 match -> new SkuKey(match.card().productId(), match.card().propertyValueIdHash()), Function.identity()));
+        // 尺寸规则在循环外编译一次。SQL 初筛和这里的 Java 复核共用同一组规则。
+        var dimensions = phrase.dimensionPatterns().stream().map(Pattern::compile).toList();
         var eligible = new LinkedHashSet<ProductMatch>();
         ShoppingSkuPhraseQuery.Match best = null;
         for (var hit : hits) {
             var match = bySku.get(new SkuKey(hit.productId(), hit.skuHash()));
             // SQL 命中是候选。最终还须找到通过实时价格、库存校验的同一 SKU，并用 Java 复核它实际绑定的属性文字。
-            if (match == null || !matchesPhraseFragment(match.card().specifications(), hit.fragment())) {
+            if (match == null) {
+                continue;
+            }
+            var specs = match.card().specifications();
+            // 仅指定整组尺寸时主文本片段为空。只要给了附加条件，每条附加文字和每组长宽都必须通过。
+            // 长和宽由一个规则同时匹配一个 spec.value()，不能分别从尺寸和厚度等不同属性里取数。
+            if ((!hit.fragment().isEmpty() && !matchesPhraseFragment(specs, hit.fragment()))
+                    || !phrase.requiredAttributes().stream().allMatch(attribute -> matchesPhraseFragment(specs, attribute.fragment()))
+                    || !dimensions.stream().allMatch(pair -> specs.stream().anyMatch(spec -> pair.matcher(normalized(spec.value())).find()))) {
                 continue;
             }
             if (best == null) {

@@ -91,6 +91,7 @@ public final class RequirementExtractor {
     private static final Pattern PURPOSE_CUE = Pattern.compile("适合|用于|用来|作为|专用|能不能|有没有|怎么样|是什么|为什么");
     private static final String COLOR = "((?:深|浅)?(?:红|白|黑|蓝|绿|灰|紫|黄|米|棕|橙|粉|银|金)色)";
     private static final Pattern BASIC_COLOR = Pattern.compile(COLOR);
+    private static final Pattern LEADING_SPOKEN_COLOR = Pattern.compile("^" + COLOR + "(?:\\s*的)?\\s*(?=.{2})");
     // 这些词用于识别服装语境。「毛衣」等具体品类排在「衣服」等宽泛词前，分类 ID 稍后从商城目录查询。
     private static final List<String> CLOTHING_TYPES = List.of("服装鞋帽", "毛衣", "针织衫", "卫衣", "衬衫", "上衣", "外套", "裤子", "裙子", "女装", "男装", "童装", "衣服", "服装");
     private static final List<String> TYPES = List.of("笔记本电脑", "笔记本", "鼠标", "手机", "耳机", "鱼竿", "自行车", "运动鞋");
@@ -103,6 +104,13 @@ public final class RequirementExtractor {
     private static final int PROPERTY_VALUE_LIMIT = 100;
     // 商品词可以是品类或一段标题。上限用于限定尝试的分界数，属性片段按目录字段长度处理。
     private static final int CATALOG_TITLE_TERM_LIMIT = 100;
+    private static final Pattern CATALOG_QUOTE = Pattern.compile("[【「“\"]");
+    // 顿号、逗号和「和」「还要」可连接多个规格。「深灰色带静音弹簧」也可由颜色末尾和「带」确定分界。
+    // 加号保留为规格原文的一部分，例如「布袋弹簧+3E棕」。
+    private static final Pattern SPOKEN_SKU_SEPARATOR = Pattern.compile(
+            "\\s*(?:[、,，。；;]+|并且|而且|以及|同时要|还要|又要|还(?=带|配有|配备)|和|且|(?<=[色码])(?=带|配有|配备|采用))\\s*");
+    private static final Pattern SPOKEN_SKU_PREFIX = Pattern.compile("^(?:既要|要带|带有|配有|配备|采用|带|要)\\s*(?=.{2})");
+    private static final Pattern PRODUCT_COUNTER = Pattern.compile("^(?:一|1)\\s*[张件条个台双套支把只款]\\s*(?=.{2})");
 
     private RequirementExtractor() {}
 
@@ -416,9 +424,9 @@ public final class RequirementExtractor {
     public record CatalogSkuRequest(ShoppingRequirement requirement, boolean explicit) {}
 
     /**
-     *  把「属性值或其片段 + 商品词」转为可交给目录验证的查询。
-     * 「红茶冻口红」会产生多个候选分界，其中「红茶冻 / 口红」可以由实际的 SKU 属性和商品标题共同证实。
-     * 「【红茶冻】口红」已经有明确分界，只需要验证这一组。单独说「红茶冻」时也可以用整个词查属性值。
+     * 把原话拆成商品词、文本规格、整组尺寸、预算与库存条件，交给商城目录核对。
+     * 「120×190cm尊享款床垫」先取出整组尺寸，再用目录确认「尊享款 / 床垫」这个分界。
+     * 并列的多个规格，例如「深灰色、带静音弹簧」，会成为同一条 SKU 必须同时满足的条件。
      *
      * @param input 用户原话，可带选购动作、引号及额外预算或库存条件
      * @return 可提交给目录的候选分界和条件，无法构造有效候选时返回 null
@@ -430,21 +438,25 @@ public final class RequirementExtractor {
         if (body.isEmpty()) {
             return null;
         }
-        char endQuote = switch (body.charAt(0)) {
-            case '【' -> '】';
-            case '「' -> '」';
-            case '“' -> '”';
-            case '"' -> '"';
-            default -> 0;
-        };
-        // 目录值本身可能含有「【HOT】」。从末尾找闭合符号，避免在这个内层标记处截断完整规格。
-        int quoteEnd = endQuote == 0 ? -1 : body.lastIndexOf(endQuote);
-        boolean quoted = quoteEnd > 0;
-        // 有引号时，只在引号外提取预算和库存。引号里的「7CM」「+1cm 泰国乳胶」作为同一个目录文本保留。
-        String outside = quoted ? body.substring(quoteEnd + 1).strip() : body;
+        var quotedValues = new ArrayList<String>();
+        // 先取出引号里的每条规格，再从剩余文字解析尺寸、预算和库存。长标签内的「22cm」仍是该标签的文字。
+        String outside = takeCatalogQuotedValues(body, quotedValues);
         if (NON_SHOPPING_SUBJECT.matcher(outside).find() || OPTIONAL_OR_EXCLUDED_COLOR.matcher(outside).find()) {
             return null;
         }
+        var dimensionPatterns = new ArrayList<String>();
+        var fragments = new ArrayList<String>();
+        for (String quoted : quotedValues) {
+            // 「【120×190cm】」整段符合长宽写法，进入尺寸条件。「【22cm厚偏硬】」保留整段文字，按 SKU 属性片段核对。
+            String dimensionPattern = SkuDimensions.wholeValuePattern(quoted);
+            if (dimensionPattern == null) {
+                fragments.add(quoted);
+            } else {
+                dimensionPatterns.add(dimensionPattern);
+            }
+        }
+        // 再识别引号外的长宽。例如「120×190cm【尊享款】床垫」的尺寸来自外部，款式仍使用括号里的原文。
+        outside = SkuDimensions.takeExplicitPairs(outside, dimensionPatterns);
         PriceBounds price = prices(outside);
         if (price.clarification() != null) {
             return null;
@@ -453,35 +465,45 @@ public final class RequirementExtractor {
         // 已识别的硬条件保存在 constraints 中，去掉它们留下的逗号和空格，免得把「床垫，」拿去和标题比较。
         String phrase = price.hasBounds() ? withoutBudgetWording(outside) : outside;
         if (inStock) {
-            phrase = withoutStockQualifier(phrase);
+            // 清理「还要有货」一类写法时连同「还要」一起取走，避免把它留在商品标题条件里。
+            phrase = withoutStockQualifier(phrase.replaceAll("(?:还要|并且要|而且要|需要|还有|还|要)\\s*(?=(?:" + STOCK_TERMS + "))", ""));
         }
         phrase = phrase.replaceFirst("[\\s、,，。!?]+$", "").strip();
         ShoppingRequirement constraints = new ShoppingRequirement(price.min, price.max, inStock, null, null, null,
                 null, List.of(), List.of(), null, List.of(),
                 outside.matches(".*(?:越便宜越好|价格从低到高|优先便宜|更便宜|再便宜).*"), null);
         var terms = new LinkedHashSet<ShoppingSkuPhraseQuery.Term>();
+        var requiredAttributes = new ArrayList<ShoppingSkuPhraseQuery.Term>();
+        boolean quoted = !quotedValues.isEmpty();
         if (quoted) {
-            // 引号确定了属性值的两端，剩余文本是商品词。即使片段只有一个字符也按用户给出的分界验证。
-            String fragment = body.substring(1, quoteEnd).strip();
-            String subject = catalogSubject(phrase);
-            if (fragment.isEmpty() || fragment.codePointCount(0, fragment.length()) > PROPERTY_VALUE_LIMIT
+            // 第一条文本规格供 SQL 排序，后续引号都是同一条 SKU 必须满足的条件。
+            String subject = catalogSubject(phrase.replaceFirst("^(?:(?:的|和|且|以及)[\\s、,，+]+)+", ""));
+            if (quotedValues.stream().anyMatch(value -> value.isEmpty() || value.codePointCount(0, value.length()) > PROPERTY_VALUE_LIMIT)
                     || subject.codePointCount(0, subject.length()) > CATALOG_TITLE_TERM_LIMIT) {
                 return null;
             }
-            terms.add(catalogTerm(fragment, subject));
+            // 引号里只有尺寸时，主文本片段留空，继续用商品词和整组尺寸查 SKU。
+            terms.add(catalogTerm(fragments.isEmpty() ? "" : fragments.getFirst(), subject));
+            fragments.stream().skip(1).map(fragment -> catalogTerm(fragment, "")).forEach(requiredAttributes::add);
         } else {
+            // 「深灰色、带静音弹簧的床垫」和「床垫，深灰色，还要带静音弹簧」都可形成同一 SKU 的多个条件。
+            var spokenRequest = spokenCatalogAttributes(phrase);
+            if (spokenRequest != null) {
+                return new CatalogSkuPhrase(spokenRequest.terms(), spokenRequest.requiredAttributes(),
+                        dimensionPatterns.stream().distinct().toList(), constraints, false, spokenRequest.hasExplicitAttributes());
+            }
             // 以 Unicode 码点拆分，避免把需要两个 Java char 的字符拆开。长度上限也限制待验证的分界数量。
             int[] chars = phrase.codePoints().toArray();
             if (chars.length < 2 || chars.length > PROPERTY_VALUE_LIMIT + CATALOG_TITLE_TERM_LIMIT
-                    || phrase.equals(knownCategory(phrase))) {
+                    || dimensionPatterns.isEmpty() && phrase.equals(knownCategory(phrase))) {
                 return null;
             }
-            if (chars.length <= PROPERTY_VALUE_LIMIT) {
+            if (chars.length <= PROPERTY_VALUE_LIMIT && dimensionPatterns.isEmpty()) {
                 // 整段当作属性片段也可能成立，例如用户只输入「粉红棕」，此时没有商品词限制。
                 terms.add(catalogTerm(phrase, ""));
             }
-            // 从较长片段向短片段尝试，每个位置的左边是属性片段，右边是对应的商品词。
-            // 这里只提出可能性，不预先认定哪个切分正确。最终用数据库中确实绑定的 SKU 确定分界。
+            // 连写的「尊享款床垫」不要求用「的」隔开。每个切分位置的左边是属性片段，右边是商品词。
+            // 从较长的属性片段向较短的片段尝试，实际采用哪一组由目录里确实绑定的 SKU 及商品归属确定。
             for (int i = Math.min(chars.length - 2, PROPERTY_VALUE_LIMIT); i >= 2; i--) {
                 // 不在英文型号或数字中间切开，例如「J56P」和「22cm」。
                 if (asciiWord(chars[i - 1]) && asciiWord(chars[i])) {
@@ -495,8 +517,160 @@ public final class RequirementExtractor {
                     terms.add(catalogTerm(fragment, subject));
                 }
             }
+            // 「120×190cm 的床垫」只指定了整组尺寸，商品词可直接作为查询范围。
+            if (!dimensionPatterns.isEmpty() && chars.length <= CATALOG_TITLE_TERM_LIMIT && !phrase.contains("的")) {
+                terms.add(catalogTerm("", phrase));
+            }
         }
-        return terms.isEmpty() ? null : new CatalogSkuPhrase(List.copyOf(terms), constraints, quoted);
+        return terms.isEmpty() ? null : new CatalogSkuPhrase(List.copyOf(terms), List.copyOf(requiredAttributes),
+                dimensionPatterns.stream().distinct().toList(), constraints, quoted, false);
+    }
+
+    /**
+     * 从口语识别并列规格及其商品词，支持「深灰色、带静音弹簧的床垫」和「床垫，深灰色，还要带静音弹簧」。
+     * 有明确修饰语时可以按硬条件直查。猜测出的分界要等目录证实，避免把一般商品描述误判成两条规格。
+     *
+     * @param phrase 已提取预算、库存和整组尺寸的剩余文字
+     * @return 可尝试的商品归属和必须一起匹配的属性，无法识别时返回 null
+     */
+    private static SpokenCatalogAttributes spokenCatalogAttributes(String phrase) {
+        if (PURPOSE_CUE.matcher(phrase).find()) {
+            // 「适合老人睡」等是用途描述，交给常规导购理解其含义。
+            return null;
+        }
+        phrase = PRODUCT_COUNTER.matcher(phrase).replaceFirst("");
+        int subjectStart = phrase.lastIndexOf('的');
+        if (subjectStart >= 0) {
+            // 先尝试「属性一和属性二的商品」。只有最后的商品词独立成段时，才把前面的词当成并列规格。
+            String subject = phrase.substring(subjectStart + 1).strip();
+            String description = phrase.substring(0, subjectStart);
+            List<String> attributes = spokenClauses(description);
+            if (attributes.size() >= 2 && !SPOKEN_SKU_SEPARATOR.matcher(subject).find()) {
+                return spokenCatalogAttributes(subject, attributes);
+            }
+            Matcher leadingColor = LEADING_SPOKEN_COLOR.matcher(description);
+            if (attributes.size() == 1 && leadingColor.find() && !SPOKEN_SKU_SEPARATOR.matcher(subject).find()) {
+                // 连写的「深灰色静音弹簧」先试目录。若仅是「红色外壳」等普通描述而无目录证据，仍可进入意图识别。
+                var inferred = spokenCatalogAttributes(subject, List.of(leadingColor.group(1), description.substring(leadingColor.end())));
+                return inferred == null ? null : new SpokenCatalogAttributes(inferred.terms(), inferred.requiredAttributes(), false);
+            }
+        }
+        List<String> clauses = spokenClauses(phrase);
+        if (clauses.size() < 3) {
+            return null;
+        }
+        boolean firstIsAttribute = hasSpokenAttributeCue(clauses.getFirst());
+        boolean lastIsAttribute = hasSpokenAttributeCue(clauses.getLast());
+        // 没用「的」时，依据两端的修饰语判断商品的位置，例如「床垫，深灰色，带静音弹簧」把床垫放在前面。
+        if (!firstIsAttribute && lastIsAttribute) {
+            return spokenCatalogAttributes(clauses.getFirst(), clauses.subList(1, clauses.size()));
+        }
+        if (firstIsAttribute && !lastIsAttribute) {
+            return spokenCatalogAttributes(clauses.getLast(), clauses.subList(0, clauses.size() - 1));
+        }
+        if (!firstIsAttribute && !lastIsAttribute) {
+            // 首尾都是普通词时，让它们轮流充当商品词。两种解释共用中间条件，由同一次目录查询确认。
+            List<String> middle = clauses.subList(1, clauses.size() - 1);
+            var firstProduct = spokenCatalogAttributes(clauses.getFirst(), Stream.concat(Stream.of(clauses.getLast()), middle.stream()).toList());
+            var lastProduct = spokenCatalogAttributes(clauses.getLast(), clauses.subList(0, clauses.size() - 1));
+            if (firstProduct == null || lastProduct == null) {
+                return firstProduct == null ? lastProduct : firstProduct;
+            }
+            // 两端交换只改变主片段和商品词。附加条件相同时，两个分界才可以用一组附加条件同时交给 SQL。
+            if (firstProduct.requiredAttributes().equals(lastProduct.requiredAttributes())) {
+                return new SpokenCatalogAttributes(List.of(firstProduct.terms().getFirst(), lastProduct.terms().getFirst()),
+                        firstProduct.requiredAttributes(), firstProduct.hasExplicitAttributes() || lastProduct.hasExplicitAttributes());
+            }
+        }
+        return null;
+    }
+
+    /** 按并列词和停顿拆句，过滤删除预算、库存后残留的空段。 */
+    private static List<String> spokenClauses(String text) {
+        return SPOKEN_SKU_SEPARATOR.splitAsStream(text).map(String::strip).filter(clause -> !clause.isEmpty()).toList();
+    }
+
+    /**
+     * 封装一种口语解释。去掉「一张」这类量词和「带」这类动作词，保留用户说出的属性内容。
+     * 第一条规格用于匹配和排序，其余规格作为独立的必选条件交给同一条 SKU 检查。
+     */
+    private static SpokenCatalogAttributes spokenCatalogAttributes(String subject, List<String> attributes) {
+        String product = PRODUCT_COUNTER.matcher(subject).replaceFirst("");
+        List<String> fragments = attributes.stream().map(attribute -> SPOKEN_SKU_PREFIX.matcher(attribute).replaceFirst(""))
+                .distinct().toList();
+        if (product.length() < 2 || product.length() > CATALOG_TITLE_TERM_LIMIT || fragments.size() < 2
+                || fragments.stream().anyMatch(fragment -> fragment.isEmpty() || fragment.length() > PROPERTY_VALUE_LIMIT)) {
+            return null;
+        }
+        // 单纯的服装颜色和尺码已有按属性名与标准值核对的路径，继续用原规则判定颜色等值。
+        if (CLOTHING_TYPES.contains(product) && fragments.stream().allMatch(fragment ->
+                BASIC_COLOR.matcher(fragment).matches() || SIZE_VALUE.matcher(fragment).matches())) {
+            return null;
+        }
+        // 明确的颜色、尺码或「带」等修饰语可作为硬条件。单凭分词得到的片段仍须目录确认，避免拦截一般用途问法。
+        boolean explicit = attributes.stream().anyMatch(RequirementExtractor::hasSpokenAttributeCue);
+        var primary = catalogTerm(fragments.getFirst(), product);
+        var additional = fragments.stream().skip(1).map(fragment -> catalogTerm(fragment, "")).toList();
+        return new SpokenCatalogAttributes(List.of(primary), additional, explicit);
+    }
+
+    /** 颜色、尺码或「带」「配有」等前缀可以说明这段话在指定规格。 */
+    private static boolean hasSpokenAttributeCue(String clause) {
+        return SPOKEN_SKU_PREFIX.matcher(clause).find() || BASIC_COLOR.matcher(clause).matches()
+                || SIZE_VALUE.matcher(clause).matches();
+    }
+
+    /** 每个 term 是一种可验证的分界。requiredAttributes 对所有候选分界都必须成立。 */
+    private record SpokenCatalogAttributes(List<ShoppingSkuPhraseQuery.Term> terms,
+                                           List<ShoppingSkuPhraseQuery.Term> requiredAttributes, boolean hasExplicitAttributes) {}
+
+    private static String takeCatalogQuotedValues(String body, List<String> values) {
+        Matcher opening = CATALOG_QUOTE.matcher(body);
+        if (!opening.find()) {
+            return body;
+        }
+        // 规格可从句首开始，也可写在「120×190cm 的」之后。非规格前缀内的「【HOT】」仍是原标签文字。
+        String prefix = SkuDimensions.takeExplicitPairs(body.substring(0, opening.start()), new ArrayList<>());
+        if (!catalogSubject(prefix).isEmpty()) {
+            return body;
+        }
+        var outside = new StringBuilder();
+        int next = 0;
+        do {
+            int start = opening.start();
+            int end = catalogQuoteEnd(body, start);
+            if (end < 0) {
+                values.clear();
+                return body;
+            }
+            // 引号内的每个规格单独保存。在原句中留一个空格，防止引号两侧的文字连成新的商品词或数字。
+            outside.append(body, next, start).append(' ');
+            values.add(body.substring(start + 1, end).strip());
+            next = end + 1;
+        } while (opening.find(next));
+        return outside.append(body, next, body.length()).toString();
+    }
+
+    /** 成对读取每组引号，标签内的「【HOT】」不会提前结束外层规格。 */
+    private static int catalogQuoteEnd(String text, int start) {
+        char open = text.charAt(start);
+        char close = switch (open) {
+            case '【' -> '】';
+            case '「' -> '」';
+            case '“' -> '”';
+            default -> '"';
+        };
+        int depth = 1;
+        for (int i = start + 1; i < text.length(); i++) {
+            char symbol = text.charAt(i);
+            if (symbol == close && --depth == 0) {
+                return i;
+            }
+            if (open != close && symbol == open) {
+                depth++;
+            }
+        }
+        return -1;
     }
 
     /** 去掉属性和商品之间的连接词，例如「的口红」或「+ 口红」都提取为「口红」。 */
@@ -518,10 +692,19 @@ public final class RequirementExtractor {
      * 根据原话构造的目录片段请求，等待实际的商品和 SKU 数据确认。
      *
      * @param terms 一个或多个待验证的属性片段与商品词组合
+     * @param requiredAttributes 主片段之外也必须匹配的明确属性
+     * @param dimensionPatterns 必须在 SKU 属性中匹配的整组尺寸，长宽按单位等效校验
      * @param constraints 从引号外或无引号原话中独立提取的预算、库存和低价排序条件
      * @param quoted 是否已用括号或引号标出规格边界。为 true 时，无合格 SKU 可以直接回空卡片
+     * @param spoken 是否用颜色、尺码或明确修饰语表达了口语中的并列规格
      */
-    public record CatalogSkuPhrase(List<ShoppingSkuPhraseQuery.Term> terms, ShoppingRequirement constraints, boolean quoted) {}
+    public record CatalogSkuPhrase(List<ShoppingSkuPhraseQuery.Term> terms, List<ShoppingSkuPhraseQuery.Term> requiredAttributes,
+                                   List<String> dimensionPatterns, ShoppingRequirement constraints, boolean quoted, boolean spoken) {
+        /** 有明确规格时可直接确定查询结果，查不到同一条合格 SKU 就返回空卡片。 */
+        public boolean hasFixedSkuConditions() {
+            return quoted || spoken || !dimensionPatterns.isEmpty();
+        }
+    }
 
     /**
      * 从用户文本中查找本地规则认识的商品品类，供条件提取、意图异常兜底和会话追问使用。
