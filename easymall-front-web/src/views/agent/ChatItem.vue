@@ -15,6 +15,8 @@
       <!--商品搜索-->
       <ProductList :data="cards" v-if="data.bizType === 'product_search'">
       </ProductList>
+      <!-- 比较卡复用实时与历史消息的结构化卡片。 -->
+      <ProductComparison v-else-if="data.bizType === 'product_comparison'" :data="cards" />
       <!--订单信息-->
       <OrderList :data="cards" v-else-if="data.bizType === 'query_order'"></OrderList>
       <div class="ai-item" v-else>
@@ -29,6 +31,7 @@
 <script setup>
 import OrderList from './OrderList.vue'
 import ProductList from './ProductList.vue'
+import ProductComparison from './ProductComparison.vue'
 import MarkdownView from '@/components/markdown/MarkdownView.vue'
 import { computed, getCurrentInstance } from "vue"
 import { ChatStatus } from './chatMessageState'
