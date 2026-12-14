@@ -36,7 +36,7 @@ python -B evals/run.py --mode mock --retrieval-mode hybrid
 | 原始结果 | 各 case 的实际输出、耗时、Token、检索候选、工具事件与确定性断言结果 |
 | 报告 | 实际分母、成功/失败/未测数量、失败案例、适用范围及未完成部分 |
 
-`datasets/shopping-v1.jsonl` 是用例和期望，`fixtures/catalog-v1.json` 是商品、SKU、FAQ、订单事实。多轮按顺序执行前置轮次。每轮为两个合成用户创建独立 ID，并使用 `easymall-eval17-<运行号>` 索引。向量文档使用生产 `RagDocumentAssembler` 构造。MySQL 事实和索引记录留在隔离环境供复核。
+`datasets/shopping-v1.jsonl` 是用例和期望，`fixtures/catalog-v1.json` 是商品、SKU、FAQ、订单事实。多轮按顺序执行前置轮次。每轮为两个合成用户创建独立 ID，并使用 `easymall-eval17-<运行号>` 索引。目录补查限定为本轮样本，再执行真实的分类、标题和 SKU 查询。向量文档使用生产 `RagDocumentAssembler` 构造。MySQL 事实和索引记录留在隔离环境供复核。
 
 ## 运行边界
 
@@ -45,5 +45,6 @@ python -B evals/run.py --mode mock --retrieval-mode hybrid
 - 测试账号只用于读取合成订单或验证指引及归属，付退款调度器使用测试替身。涉及预算和库存，用隔离 MySQL 实际 SKU 事实核对。同一个 SKU 同时符合约束才算通过。
 - 纯检索只对有标注的目标计算召回指标。对无结果的商品题，可见候选仍允许出现相似商品，由完整对话验证最终是否正确返回空结果。
 - Mock 的意图由样本标签驱动，其结果用于检查评测流程。真实模型的效果另行报告。未观测到的用量保存为 `null`，分母为零标记为不可计算。
+- 目录直查和同款改规格等业务路径可以直接返回商品卡。未调用意图模型且完整回复为有效商品卡时，按实际业务意图计分，`intentSource` 记为 `businessRoute`。已调用意图模型但输出无效时继续按原规则计分。
 
 指标定义和实验记录格式见 `docs/智能商城项目改造路线图.md` 附录 B。每次实验先固定数据与判定规则，再比较唯一主要变更，保留失败样本，禁止虚构提升比例或线上规模。

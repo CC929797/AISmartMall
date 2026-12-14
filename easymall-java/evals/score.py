@@ -147,6 +147,15 @@ def evaluate(output, dataset_path, fixture_path):
                 expected_intent = case['intent']
                 intent = next((parse_json(entry.get('output')) for entry in trace if entry['stage'] == 'intent'), None)
                 actual_intent = str(intent.get('intent') or '').upper() if isinstance(intent, dict) else None
+                intent_attempted = any(entry.get('stage') == 'intent' for entry in trace) or any(
+                    event.get('event') == 'STAGE_CHANGED' and (event.get('payload') or {}).get('phase') == 'INTENT'
+                    for event in turn.get('events', [])
+                )
+                # 同款改规格、目录直查等可能由业务层直接完成。只在该轮没有启动意图模型且确实返回
+                # 成功的结构化商品卡时，记录业务路径的意图。已调用模型但返回无效 JSON 的情况维持原判定。
+                if not intent_attempted and turn.get('status') == 2 and turn.get('bizType') == 'product_search' and isinstance(answers, list):
+                    actual_intent = 'PRODUCT_SEARCH'
+                    row['intentSource'] = 'businessRoute'
                 row['actualIntent'] = actual_intent
                 check('intent', actual_intent == expected_intent, f'意图期望 {expected_intent}，实际 {actual_intent or "无有效响应"}')
                 if case['group'] != 'clarify':

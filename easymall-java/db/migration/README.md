@@ -22,6 +22,8 @@
 
 步骤15新增 [V20261129_01__ai_execution_recovery_index.sql](V20261129_01__ai_execution_recovery_index.sql)，为已超期的活动消息增加扫描索引。先完成步骤14迁移，再执行一次索引 SQL，然后启动新版 Web。 [步骤15验证](../../docs/verification/15-ai-execution-resources.md)
 
+步骤20新增 [V20261210_01__ai_shopping_session_state.sql](V20261210_01__ai_shopping_session_state.sql)，为会话增加可空的导购状态 JSON。先完成步骤14迁移，再执行一次此 SQL，然后启动新版 Web。旧会话在下一次产生推荐结果时初始化状态。
+
 1. 使用只读账号，在明确选中的测试库运行 `../inspection/schema-baseline.sql`，记录实际字段、长度、索引和约束。
 2. 对照当前实体、Mapper 和业务规则说明需要修改的原因。源码不能代替实际 DDL；未检查的约束标记为未知。
 3. 为一项独立改动编写迁移，建议命名为 `VYYYYMMDD_NN__description.sql`。命名约定不代表已经有自动迁移器。

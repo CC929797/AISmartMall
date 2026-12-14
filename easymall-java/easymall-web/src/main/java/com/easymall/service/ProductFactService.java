@@ -3,6 +3,7 @@ package com.easymall.service;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.component.shopping.RequirementExtractor.CatalogSkuPhrase;
 import com.easymall.component.shopping.ShoppingRequirement;
+import com.easymall.component.shopping.ShoppingSessionState.SkuReference;
 import com.easymall.component.shopping.ShoppingRequirement.Attribute;
 import com.easymall.component.shopping.ShoppingRequirement.Dimension;
 import com.easymall.component.shopping.ShoppingRequirement.Measurement;
@@ -105,6 +106,11 @@ public class ProductFactService {
      */
     @Transactional(readOnly = true)
     public List<ProductMatch> matchSkus(List<String> candidateIds, ShoppingRequirement requirement) {
+        return readSkuFacts(candidateIds, requirement, Set.of());
+    }
+
+    /** 复用商品、规格、属性的批量读取。锁定历史引用时只组装对应 SKU，并允许展示尚未登记的价格。 */
+    private List<ProductMatch> readSkuFacts(List<String> candidateIds, ShoppingRequirement requirement, Set<SkuReference> references) {
         if (candidateIds.isEmpty()) {
             return List.of();
         }
@@ -128,6 +134,7 @@ public class ProductFactService {
         ProductSkuQuery skuQuery = new ProductSkuQuery();
         skuQuery.setProductIdList(ids);
         Map<String, List<ProductSku>> variants = productSkuService.findListByParam(skuQuery).stream()
+                .filter(sku -> references.isEmpty() || references.contains(new SkuReference(sku.getProductId(), sku.getPropertyValueIdHash())))
                 .collect(Collectors.groupingBy(ProductSku::getProductId));
         // 获取商品的属性值信息
         ProductPropertyValueQuery propertyQuery = new ProductPropertyValueQuery();
@@ -139,8 +146,22 @@ public class ProductFactService {
 
         // 每件商品保留已通过硬条件的 SKU，交给召回服务按各路命中的规格排序。
         return ids.stream().flatMap(id -> recommendations(onSale.get(id), variants.getOrDefault(id, List.of()),
-                        labels.getOrDefault(id, Map.of()), requirement, factsReadAt))
+                        labels.getOrDefault(id, Map.of()), requirement, factsReadAt, references.isEmpty()))
                 .toList();
+    }
+
+    /**
+     * 查看或比较历史候选时，仅返回引用里的精确规格。旧 SKU 被删除、商品下架或索引失效时，
+     * 该引用在结果中缺失。调用方保留原序号并提示失效，同一商品的其他 SKU 无法替代它。
+     */
+    @Transactional(readOnly = true)
+    public Map<SkuReference, RecommendationResult> readReferences(List<SkuReference> references,
+                                                                 Function<List<String>, List<String>> publishedProducts) {
+        var requested = Set.copyOf(references);
+        var published = publishedProducts.apply(references.stream().map(SkuReference::productId).distinct().toList());
+        // 状态检查始终使用当前目录。历史上的预算或库存要求不应掩盖现在读到的涨价或缺货信息。
+        return readSkuFacts(published, ShoppingRequirement.forCategory(null), requested).stream().map(ProductMatch::card)
+                .collect(Collectors.toMap(SkuReference::of, Function.identity()));
     }
 
     /**
@@ -188,6 +209,32 @@ public class ProductFactService {
     }
 
     /**
+     * 已确认商品范围的连续追问可以在召回无结果时查实际目录。系统里存在同名分类时直接用分类；
+     * 用户说的品类比分类更细时，用商品标题找到首批在售候选，再由调用方检查发布状态和具体 SKU。
+     * 已有的服装口语别名继续要求能映射到真实目录，避免把商品标题里的营销文字当分类。
+     */
+    @Transactional(readOnly = true)
+    public List<String> continuationCandidateIds(String category) {
+        if (category == null || category.isBlank()) {
+            return List.of();
+        }
+        var catalog = catalogCandidateIds(category);
+        if (catalog.isPresent() || isClothingAlias(category)) {
+            return catalog.orElseGet(List::of);
+        }
+        // 笔记本、手提电脑等既有别名分别在标题中查找。每次只拿有界的一批，最终仍严格校验预算和库存。
+        var names = LAPTOP_NAMES.contains(category) ? LAPTOP_NAMES.stream().sorted().toList() : List.of(category);
+        return names.stream().flatMap(name -> {
+            ProductInfoQuery query = new ProductInfoQuery();
+            query.setStatus(ProductStatusEnum.ON_SALE.getStatus());
+            query.setProductNameFuzzy(name);
+            query.setOrderBy("p.product_id asc");
+            query.setSimplePage(new SimplePage(0, CATALOG_CANDIDATES_PER_CATEGORY));
+            return productInfoService.findListByParam(query).stream().map(ProductInfo::getProductId);
+        }).distinct().limit(CATALOG_CANDIDATES_PER_CATEGORY).toList();
+    }
+
+    /**
      * 根据实际的商品分类或标题缩小范围，再按 SKU 绑定的属性值查候选。分类和规格同时存在时，先筛选再限量。
      */
     @Transactional(readOnly = true)
@@ -220,7 +267,7 @@ public class ProductFactService {
      * @return 最优有效分界下的所有已核验 SKU，同一商品命中不同尺寸时各自保留
      */
     @Transactional(readOnly = true)
-    public List<ProductMatch> matchCatalogPhrase(CatalogSkuPhrase phrase, Function<List<String>, List<String>> publishedProducts) {
+    public CatalogMatch matchCatalogPhrase(CatalogSkuPhrase phrase, Function<List<String>, List<String>> publishedProducts) {
         var constraints = phrase.constraints();
         var query = new ShoppingSkuPhraseQuery(phrase.terms(), phrase.requiredAttributes(), phrase.dimensionPatterns(),
                 ProductStatusEnum.ON_SALE.getStatus(),
@@ -228,7 +275,7 @@ public class ProductFactService {
         // SQL 先核对真实绑定关系，并依次按完整属性值、商品词及片段长度等证据给候选排序。
         var hits = propertyValueMapper.selectShoppingPhraseMatches(query);
         if (hits.isEmpty()) {
-            return List.of();
+            return new CatalogMatch(List.of(), phrase);
         }
         // 发布状态以商品为单位批量检查，最终匹配以 SKU 为单位。用双键索引，避免同商品的默认 SKU 替换命中规格。
         var published = publishedProducts.apply(hits.stream().map(ShoppingSkuPhraseQuery.Match::productId).distinct().toList());
@@ -261,8 +308,20 @@ public class ProductFactService {
                 eligible.add(match);
             }
         }
-        return List.copyOf(eligible);
+        if (best == null) {
+            return new CatalogMatch(List.of(), phrase);
+        }
+        // 会话接续只保留真正通过复核的分界。例如后续改预算时，原来被淘汰的其他拆词不会抢占结果。
+        var confirmed = best;
+        var terms = phrase.terms().stream().filter(term -> term.fragment().equals(confirmed.fragment())
+                && term.subject().equals(confirmed.subject())).distinct().toList();
+
+        return new CatalogMatch(List.copyOf(eligible), new CatalogSkuPhrase(terms, phrase.requiredAttributes(),
+                phrase.dimensionPatterns(), constraints, phrase.quoted(), phrase.spoken()));
     }
+
+    /** 目录结果同时携带已验证的文字分界，供下一轮重新核对同一份组合规格。 */
+    public record CatalogMatch(List<ProductMatch> matches, CatalogSkuPhrase phrase) {}
 
     /**
      * 常规属性允许连续文字片段。英文或数字位于片段边缘时，按词边界区分 7CM 和 17CM 等规格。
@@ -362,7 +421,7 @@ public class ProductFactService {
      */
     private static Stream<ProductMatch> recommendations(ProductInfo product, List<ProductSku> variants,
                                                Map<String, ProductPropertyValue> labels, ShoppingRequirement requirement,
-                                               String factsReadAt) {
+                                               String factsReadAt, boolean requirePrice) {
         // 将有货的 SKU 排在缺货或库存未知的 SKU 前面。这个比较器按是否有货分组。
         Comparator<ProductSku> order = Comparator.comparing(sku -> sku.getStock() == null || sku.getStock() <= 0);
         // 如果有价格限制或偏好低价，则按价格排序
@@ -376,7 +435,7 @@ public class ProductFactService {
         List<String> requestedEvidence = Stream.concat(Stream.ofNullable(requirement.purpose()), requirement.preferences().stream())
                 .distinct().toList();
         // 价格和库存都在同一条 SKU 上核对。例如一条规格低价但缺货，不能借用另一条规格的库存。
-        return variants.stream().filter(sku -> validPrice(sku.getPrice(), requirement))
+        return variants.stream().filter(sku -> !requirePrice || validPrice(sku.getPrice(), requirement))
                 // 用户明确要求有货时，库存必须大于零。零库存和未知库存均无法通过这一关。
                 .filter(sku -> !requirement.inStock() || (sku.getStock() != null && sku.getStock() > 0))
                 .filter(sku -> sku.getPropertyValueIdHash() != null && !sku.getPropertyValueIdHash().isBlank())
@@ -444,6 +503,13 @@ public class ProductFactService {
                 return null;
             }
         }
+        // 相对重量只查当前 SKU 上可识别的净重或商品自身重量。文案里的「轻便」与承重均不作为证明。
+        if (requirement.verifiedWeightBelow() != null) {
+            BigDecimal grams = verifiedWeightGrams(specs);
+            if (grams == null || grams.compareTo(requirement.verifiedWeightBelow()) >= 0) {
+                return null;
+            }
+        }
         // 如果出现价格、库存或尺寸、属性匹配等硬条件，则添加理由
         List<String> reasons = new ArrayList<>();
         if (requirement.minPrice() != null || requirement.maxPrice() != null) {
@@ -454,6 +520,9 @@ public class ProductFactService {
         }
         if (!requirement.measurements().isEmpty() || !requirement.attributes().isEmpty()) {
             reasons.add("符合指定规格");
+        }
+        if (requirement.verifiedWeightBelow() != null) {
+            reasons.add("该规格的登记重量低于参照款");
         }
         String description = normalized(product.getProductDesc());
         List<String> supported = requestedEvidence.stream()
@@ -466,6 +535,10 @@ public class ProductFactService {
             reasons.add("商品资料注明「" + String.join("、", supported) + "」");
         }
         BigDecimal skuPrice = sku.getPrice();
+        // 查看或比较已展示的规格时，后来缺失或异常的价格按未提供显示。
+        if (skuPrice != null && skuPrice.signum() < 0) {
+            skuPrice = null;
+        }
         var card = new RecommendationResult(product.getProductId(), product.getProductName(), product.getCover(),
                 product.getTotalSale(), sku.getPropertyValueIdHash(), skuPrice, skuPrice, sku.getStock(), specs, factsReadAt,
                 List.copyOf(reasons));
@@ -508,6 +581,47 @@ public class ProductFactService {
                     new Measurement(Dimension.STORAGE, parsed.get(1).value(), parsed.get(1).comparison()));
         }
         return parsed;
+    }
+
+    private static final Pattern WEIGHT_LABEL = Pattern.compile("(?:商品|整机|机身|产品|单品|自身|竿身)?(?:重量|净重|自重|重)");
+    private static final Pattern WEIGHT_VALUE = Pattern.compile("([0-9]+(?:\\.[0-9]+)?)\\s*(公斤|千克|kg|斤|克|g)(?![a-z0-9])");
+    private static final Pattern INLINE_WEIGHT = Pattern.compile("(?:净重|自重|仅重)\\s*[:：]?\\s*" + WEIGHT_VALUE.pattern());
+
+    /**
+     * 只从 SKU 实际绑定的重量属性，或组合规格里明确标注的净重、自重、仅重提取克数。
+     * 例如鱼竿的「3.6 米仅重 21 克」可用。缺值、承重、包装重量、多个互相冲突的重量按未提供处理。
+     */
+    public static BigDecimal verifiedWeightGrams(List<Specification> specs) {
+        var weights = new LinkedHashSet<BigDecimal>();
+        for (Specification spec : specs) {
+            String name = normalized(spec.name());
+            String value = normalized(spec.value());
+            if (name.matches(".*(?:承重|包装|含包装|毛重).*") || value.matches(".*(?:承重|包装|含包装|毛重).*")) {
+                continue;
+            }
+            var measured = WEIGHT_VALUE.matcher(value);
+            if (WEIGHT_LABEL.matcher(name).matches() && measured.matches()) {
+                weights.add(grams(measured));
+            } else {
+                var marked = INLINE_WEIGHT.matcher(value);
+                while (marked.find()) {
+                    weights.add(grams(marked));
+                }
+            }
+        }
+        return weights.size() == 1 && weights.getFirst().signum() > 0 ? weights.getFirst() : null;
+    }
+
+    /** 统一正数重量的单位和小数精度，保证 1kg 与 1000g 属于同一条事实。 */
+    private static BigDecimal grams(java.util.regex.Matcher measurement) {
+        BigDecimal number = new BigDecimal(measurement.group(1));
+        BigDecimal normalizedWeight = switch (measurement.group(2)) {
+            case "公斤", "千克", "kg" -> number.movePointRight(3);
+            case "斤" -> number.multiply(BigDecimal.valueOf(500));
+            default -> number;
+        };
+        BigDecimal trimmed = normalizedWeight.stripTrailingZeros();
+        return trimmed.scale() < 0 ? trimmed.setScale(0) : trimmed;
     }
 
     /**

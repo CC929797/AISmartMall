@@ -22,11 +22,26 @@ import java.util.List;
  * @param preferences 无线、静音等影响推荐选择的偏好
  * @param preferLowerPrice 为 {@code true} 时按更低的 SKU 价格优先排序
  * @param clarification 预算冲突、商品指代不清或规格暂不支持时用于追问的文案。为空时可继续检索
+ * @param verifiedWeightBelow 来自参照 SKU 的实测重量上限，单位为克，严格小于该值才算更轻
  */
 public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
                                   String category, String brand, String model, String referencedProductId,
                                   List<Measurement> measurements, List<Attribute> attributes, String purpose, List<String> preferences,
-                                  boolean preferLowerPrice, String clarification) {
+                                  boolean preferLowerPrice, String clarification, BigDecimal verifiedWeightBelow) {
+    /** 初次导购没有相对重量参照，沿用已有的预算、用途和规格提取入口。 */
+    public ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
+                               String category, String brand, String model, String referencedProductId,
+                               List<Measurement> measurements, List<Attribute> attributes, String purpose,
+                               List<String> preferences, boolean preferLowerPrice, String clarification) {
+        this(minPrice, maxPrice, inStock, category, brand, model, referencedProductId, measurements,
+                attributes, purpose, preferences, preferLowerPrice, clarification, null);
+    }
+
+    /** 在保留绝对预算、用途和规格的基础上，把相对条件一起交给 SKU 校验。 */
+    ShoppingRequirement withRelativeLimits(BigDecimal maximum, boolean cheaper, BigDecimal weightBelow) {
+        return new ShoppingRequirement(minPrice, maximum, inStock, category, brand, model, referencedProductId,
+                measurements, attributes, purpose, preferences, preferLowerPrice || cheaper, clarification, weightBelow);
+    }
     /** 为只指定目录分类的问句构建需求。候选仍需通过在售状态与 SKU 数据校验。 */
     public static ShoppingRequirement forCategory(String category) {
         return new ShoppingRequirement(null, null, false, category, null, null, null,
@@ -55,7 +70,7 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
      * 多个文本规格中任意一项存在，就需要检查候选的 SKU。品类由商品级校验处理。
      */
     public boolean hasSkuConstraints() {
-        return hasPriceConstraint() || inStock || !measurements.isEmpty() || !attributes.isEmpty();
+        return hasPriceConstraint() || inStock || !measurements.isEmpty() || !attributes.isEmpty() || verifiedWeightBelow != null;
     }
 
     /**

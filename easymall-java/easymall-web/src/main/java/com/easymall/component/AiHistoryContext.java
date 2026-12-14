@@ -102,6 +102,8 @@ public class AiHistoryContext {
             String reply = switch (round.type()) {
                 // 校验商品和订单引用
                 case PRODUCT_SEARCH -> references(round.ids(), visibleProducts, "可引用商品ID");
+                // 比较卡保存上一次展示时的事实，仅向模型说明已完成比较。后续由实际 SKU 引用刷新数据。
+                case PRODUCT_COMPARISON -> "已在会话里展示两款商品的规格比较。";
                 case QUERY_ORDER -> references(round.ids(), ownedOrders, "可引用订单ID");
                 default -> round.answer();
             };
@@ -189,6 +191,8 @@ public class AiHistoryContext {
             UserIntentEnum type = UserIntentEnum.CHAT;
             if (UserIntentEnum.PRODUCT_SEARCH.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.PRODUCT_SEARCH;
+            } else if (UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(message.getBizType())) {
+                type = UserIntentEnum.PRODUCT_COMPARISON;
             } else if (UserIntentEnum.QUERY_ORDER.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.QUERY_ORDER;
             }

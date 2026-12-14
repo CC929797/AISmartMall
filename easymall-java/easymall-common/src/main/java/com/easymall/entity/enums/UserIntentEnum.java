@@ -5,6 +5,8 @@ import java.util.Optional;
 
 public enum UserIntentEnum {
     PRODUCT_SEARCH("product_search", "搜索商品"),
+    /** 聊天消息中的实时 SKU 比较卡，正文为结构化数据。 */
+    PRODUCT_COMPARISON("product_comparison", "商品比较"),
     QUERY_ORDER("query_order", "订单查询"),
     CHAT("chat", "普通聊天");
 

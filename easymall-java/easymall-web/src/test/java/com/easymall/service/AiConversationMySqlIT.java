@@ -2,6 +2,8 @@ package com.easymall.service;
 
 import com.easymall.commonent.RedisComponent;
 import com.easymall.component.ChatComponent;
+import com.easymall.component.shopping.ShoppingRequirement;
+import com.easymall.component.shopping.ShoppingSessionState;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.po.AgentMessage;
@@ -90,6 +92,13 @@ class AiConversationMySqlIT {
                 """, Integer.class) == 0) {
             apply(dataSource, migrations.resolve("V20261129_01__ai_execution_recovery_index.sql"));
         }
+        // 只在确认的隔离测试库应用步骤 20 脚本。之后用真正的 Mapper 校验 JSON 往返及终态并发边界。
+        if (jdbc.queryForObject("""
+                SELECT COUNT(*) FROM information_schema.columns
+                WHERE table_schema = DATABASE() AND table_name = 'ai_conversation' AND column_name = 'shopping_state'
+                """, Integer.class) == 0) {
+            apply(dataSource, migrations.resolve("V20261210_01__ai_shopping_session_state.sql"));
+        }
 
         try (var context = start(dataSource)) {
             AiConversationService service = context.getBean(AiConversationService.class);
@@ -157,10 +166,30 @@ class AiConversationMySqlIT {
             assertThat(service.list(owner)).filteredOn(conversation -> a.equals(conversation.getConversationId()))
                     .singleElement().satisfies(conversation -> assertThat(conversation.getActiveMessageId())
                             .isEqualTo(latest.getMessageId()));
-            assertThat(service.finish(latest, AgentMessageStatusEnum.COMPLETE, null, "最终结果", null, null)).isTrue();
+            var requirement = ShoppingRequirement.forCategory("女装");
+            var state = new ShoppingSessionState(ShoppingSessionState.VERSION,
+                    ShoppingSessionState.Query.of(requirement, null, "女装"),
+                    new ShoppingSessionState.CandidateList(latest.getMessageId(),
+                            List.of(new ShoppingSessionState.SkuReference("CLOTH", "M"),
+                                    new ShoppingSessionState.SkuReference("CLOTH", "XL"))), null, null);
+            assertThat(service.loadShoppingState(latest)).isNull();
+            assertThat(service.finish(latest, AgentMessageStatusEnum.COMPLETE, "product_search", "[]", null, null, state)).isTrue();
             assertThat(service.read(owner, latest.getMessageId()).getCompletedAt()).isNotNull();
+            AgentMessage followUp = service.accept(owner, a, UUID.randomUUID().toString(), "第二款", TIMEOUT).message();
+            assertThat(service.loadShoppingState(followUp)).isEqualTo(state);
+            var selected = state.select(state.latest().positions().getLast());
+            assertThat(service.finish(latest, AgentMessageStatusEnum.COMPLETE, "product_search", "[]", null, null, selected)).isFalse();
+            assertThat(service.loadShoppingState(followUp)).isEqualTo(state);
+            assertThat(service.finish(followUp, AgentMessageStatusEnum.FAILED, null, "故障", null, "TEST_FAILURE", selected)).isTrue();
+            AgentMessage later = service.accept(owner, a, UUID.randomUUID().toString(), "第二款", TIMEOUT).message();
+            assertThat(service.loadShoppingState(later)).isEqualTo(state);
+            assertThat(service.cancel(owner, a, later.getMessageId()).cancelled()).isTrue();
+            // 换一个会话的真实活动消息，即使用户相同，也读不到会话 A 的购物状态。
+            String isolated = service.create(owner, "独立导购").getConversationId();
+            AgentMessage other = service.accept(owner, isolated, UUID.randomUUID().toString(), "第二款", TIMEOUT).message();
+            assertThat(service.loadShoppingState(other)).isNull();
             service.archive(owner, a);
-            assertThat(service.history(owner, a, 1, null).getList()).hasSize(3);
+            assertThat(service.history(owner, a, 1, null).getList()).hasSize(5);
             assertThatThrownBy(() -> service.accept(owner, a, UUID.randomUUID().toString(), "归档后发送", TIMEOUT))
                     .isInstanceOf(BusinessException.class);
 

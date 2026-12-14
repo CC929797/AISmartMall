@@ -7,6 +7,8 @@ import com.easymall.commonent.RedisComponent;
 import com.easymall.component.ChatComponent;
 import com.easymall.component.ChatComponent.Answer;
 import com.easymall.component.ChatComponent.AnswerException;
+import com.easymall.component.shopping.ShoppingSessionState;
+import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.dto.MessageSendDTO;
 import com.easymall.entity.dto.MessageSendDTO.EventType;
@@ -199,7 +201,8 @@ public class AiExecutionService {
     private void complete(AgentMessage message, Answer answer) {
         try {
             // 数据库更改消息状态为完成
-            finish(message, AgentMessageStatusEnum.COMPLETE, answer.bizType(), answer.text(), answer.bizData(), answer.errorCode());
+            finish(message, AgentMessageStatusEnum.COMPLETE, answer.bizType(), answer.text(), answer.bizData(), answer.errorCode(),
+                    answer.shoppingState());
         } catch (RuntimeException exception) {
             // 正文写入异常时尝试落库简短失败提示，条件更新会保留已经写入的终态。
             fail(message, exception, "PERSISTENCE_FAILED");
@@ -227,7 +230,7 @@ public class AiExecutionService {
         };
         try {
             finish(message, timedOut ? AgentMessageStatusEnum.TIMED_OUT : AgentMessageStatusEnum.FAILED,
-                    null, userMessage, null, code);
+                    null, userMessage, null, code, null);
         } catch (RuntimeException persistenceError) {
             logFailure(message, "TERMINAL_STATE_WRITE_FAILED", persistenceError);
         }
@@ -237,12 +240,15 @@ public class AiExecutionService {
      * 取得终态写入权后再发布事件，完成、失败和超时采用同一规则。
      */
     private void finish(AgentMessage message, AgentMessageStatusEnum status, String bizType,
-                        String text, String bizData, String errorCode) {
+                        String text, String bizData, String errorCode, ShoppingSessionState shoppingState) {
         // 会话服务在同一事务内写入终态并释放该消息的活动位置，事务成功后才对外推送。
-        if (conversations.finish(message, status, bizType, text, bizData, errorCode)) {
+        boolean finished = shoppingState == null ? conversations.finish(message, status, bizType, text, bizData, errorCode)
+                : conversations.finish(message, status, bizType, text, bizData, errorCode, shoppingState);
+        if (finished) {
             Map<String, Object> payload = Map.of("text", Objects.toString(text, ""));
             if (status == AgentMessageStatusEnum.COMPLETE
-                    && ("product_search".equals(bizType) || "query_order".equals(bizType))) {
+                    && ("product_search".equals(bizType) || "query_order".equals(bizType)
+                    || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {
                 // 指引是否可执行属于业务动作结果，和消息已经回答完成是两种状态。

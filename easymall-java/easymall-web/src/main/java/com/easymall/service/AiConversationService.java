@@ -1,5 +1,6 @@
 package com.easymall.service;
 
+import com.easymall.component.shopping.ShoppingSessionState;
 import com.easymall.entity.enums.AgentMessageStatusEnum;
 import com.easymall.entity.enums.PageSize;
 import com.easymall.entity.enums.ResponseCodeEnum;
@@ -10,6 +11,9 @@ import com.easymall.entity.vo.PaginationResultVO;
 import com.easymall.exception.BusinessException;
 import com.easymall.mappers.AiConversationMapper;
 import com.easymall.validation.AiCommentInputs;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,7 +32,10 @@ import java.util.UUID;
  * 因此同一会话的请求可以依次检查当前状态，不同会话可以独立受理。</p>
  */
 @Service
+@Slf4j
 public class AiConversationService {
+    /** 导购状态用显式的版本字段演进。读取不认识的版本时由旧会话逻辑接续或询问用户。 */
+    private static final ObjectMapper SHOPPING_STATE_JSON = new ObjectMapper();
     static final String TIMEOUT_TEXT = "回答超时，请重新发送。";
     static final String TIMEOUT_CODE = "EXECUTION_TIMEOUT";
     private final AiConversationMapper conversations;
@@ -284,6 +291,16 @@ public class AiConversationService {
     @Transactional
     public boolean finish(AgentMessage message, AgentMessageStatusEnum status, String bizType,
                           String text, String bizData, String errorCode) {
+        return finish(message, status, bizType, text, bizData, errorCode, null);
+    }
+
+    /**
+     * 消息终态与导购状态同时提交。先检查活动消息、再更新处于执行中的消息，
+     * 两项检查通过且结果完成时才推进状态。因此取消、失败与迟到回调都不能替换已展示的列表。
+     */
+    @Transactional
+    public boolean finish(AgentMessage message, AgentMessageStatusEnum status, String bizType,
+                          String text, String bizData, String errorCode, ShoppingSessionState shoppingState) {
         AiConversation conversation = lockOwned(message.getUserId(), message.getConversationId());
         if (!Objects.equals(conversation.getActiveMessageId(), message.getMessageId())) {
             return false;
@@ -291,9 +308,46 @@ public class AiConversationService {
         boolean finished = messages.finishMessage(message.getUserId(), message.getMessageId(),
                 status, bizType, text, bizData, errorCode);
         if (finished) {
+            if (status == AgentMessageStatusEnum.COMPLETE && shoppingState != null) {
+                // 保存导购状态，供给后续对话中进行查询
+                conversations.saveShoppingState(message.getUserId(), message.getConversationId(), message.getMessageId(),
+                        encodeShoppingState(shoppingState));
+            }
+            // 释放会话占用
             conversations.release(message.getConversationId(), message.getMessageId());
         }
         return finished;
+    }
+
+    /**
+     * 只读取同一用户当前活动会话上的状态，独立于模型历史的 Token 预算。
+     */
+    public ShoppingSessionState loadShoppingState(AgentMessage message) {
+        // 读取上一轮的导购状态
+        String saved = conversations.readShoppingState(message.getUserId(), message.getConversationId(), message.getMessageId());
+        if (saved == null) {
+            return null;
+        }
+        try {
+            var state = SHOPPING_STATE_JSON.readValue(saved, ShoppingSessionState.class);
+            return state != null && state.schemaVersion() == ShoppingSessionState.VERSION && state.query() != null
+                    && state.query().requirement() != null && state.latest() != null && state.latest().positions() != null ? state : null;
+        } catch (JsonProcessingException invalidState) {
+            // 日志不记录用户原话、状态正文或价格快照，保留消息编号供定位。
+            log.warn("导购状态无法读取 messageId={}", message.getMessageId());
+            return null;
+        }
+    }
+
+    /**
+     * 序列化失败会回滚终态事务，避免消息已经显示为完成而导购状态仍停在上一轮。
+     */
+    private static String encodeShoppingState(ShoppingSessionState state) {
+        try {
+            return SHOPPING_STATE_JSON.writeValueAsString(state);
+        } catch (JsonProcessingException exception) {
+            throw new IllegalStateException("导购状态序列化失败", exception);
+        }
     }
 
     /**

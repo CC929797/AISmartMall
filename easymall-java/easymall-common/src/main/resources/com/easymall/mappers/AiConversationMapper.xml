@@ -44,6 +44,18 @@
         WHERE conversation_id = #{id}
     </update>
 
+    <!-- JSON 只在处理导购时单独读取。活动消息 ID 防止已取消的请求读到后续轮次写入的列表。 -->
+    <select id="readShoppingState" resultType="string" useCache="false">
+        SELECT shopping_state FROM ai_conversation
+        WHERE owner_id = #{owner} AND conversation_id = #{id} AND active_message_id = #{messageId}
+    </select>
+
+    <!-- 在释放活动位置之前保存，与消息终态共用事务。 -->
+    <update id="saveShoppingState">
+        UPDATE ai_conversation SET shopping_state = #{state}
+        WHERE owner_id = #{owner} AND conversation_id = #{id} AND active_message_id = #{messageId}
+    </update>
+
     <!-- 同时匹配会话 ID 和活动消息 ID，迟到的旧结果只能尝试释放自己的占用。 -->
     <update id="release">
         UPDATE ai_conversation SET active_message_id = NULL, updated_at = CURRENT_TIMESTAMP(6)

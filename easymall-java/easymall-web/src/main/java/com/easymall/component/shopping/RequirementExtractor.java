@@ -704,6 +704,13 @@ public final class RequirementExtractor {
         public boolean hasFixedSkuConditions() {
             return quoted || spoken || !dimensionPatterns.isEmpty();
         }
+
+        /**
+         * 在已验证的规格分界上应用新的硬条件。单独改预算时，主片段、附加片段和整组长宽都继续参与校验。
+         */
+        public CatalogSkuPhrase withConstraints(ShoppingRequirement updated) {
+            return new CatalogSkuPhrase(terms, requiredAttributes, dimensionPatterns, updated, quoted, spoken);
+        }
     }
 
     /**

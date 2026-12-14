@@ -1,5 +1,9 @@
 package com.easymall.component;
 
+import com.easymall.component.shopping.ShoppingSessionState;
+import com.easymall.component.shopping.RequirementPatch;
+import com.easymall.component.shopping.ShoppingContinuation;
+import com.easymall.component.shopping.RequirementExtractor.ProposedFields;
 import com.easymall.commonent.EsSearchComponent;
 import com.easymall.commonent.RedisComponent;
 import com.easymall.component.shopping.RequirementExtractor;
@@ -90,6 +94,8 @@ class ChatResponseBoundaryTest {
     void setUp() {
         when(conversations.isExecutionActive(message)).thenReturn(true);
         ReflectionTestUtils.setField(component, "stages", stages);
+        // 按服务类型注入，避免生产代码重命名会话字段后，测试在读取导购状态前就失败。
+        ReflectionTestUtils.setField(component, null, conversations, AiConversationService.class);
         ReflectionTestUtils.setField(component, "limits", limits);
         ReflectionTestUtils.setField(component, "chatClient", client);
         ReflectionTestUtils.setField(component, "redisComponent", mock(RedisComponent.class));
@@ -139,6 +145,322 @@ class ChatResponseBoundaryTest {
         assertThat(answer.text()).isEqualTo("[]");
         verify(call).content();
         verifyNoInteractions(products);
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void shoppingSessionUsesDisplayedSkuPositionsAndRetainsBudgetAndPurpose(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        // 同商品的两个规格各占一张卡。两条 SKU 的重量故意使用不同单位。
+        var first = sku("DEV", "DEV16", "4400", 4);
+        var second = sku("DEV", "DEV32", "4800", 3);
+        var unknown = sku("DEV", "DEV64", "4900", 2);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(products.findListByParam(any())).thenReturn(List.of(product("DEV", "星桥笔记本", "适合 Java 开发")));
+        when(skus.findListByParam(any())).thenReturn(List.of(first, second, unknown));
+        when(properties.selectList(any())).thenReturn(List.of(specification("DEV", "DEV16", "净重", "950g"),
+                specification("DEV", "DEV32", "整机重量", "1.25kg"), specification("DEV", "DEV64", "承重", "500g")));
+        when(rag.publishedProductReferences(List.of("DEV"))).thenReturn(List.of("DEV"));
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("DEV"));
+        retrieved("DEV");
+
+        var initial = shoppingTurn("找5000元以内、有货、适合写 Java 的笔记本", null);
+        var state = initial.shoppingState();
+        assertThat(state.latest().positions()).extracting(ShoppingSessionState.SkuReference::skuHash)
+                .containsExactly("DEV16", "DEV32", "DEV64");
+
+        // 模拟旧文本已从历史预算移除。真正的引用仍来自这条会话的持久化状态。
+        ReflectionTestUtils.setField(component, "historyContext", new AiHistoryContext(messages, products, orders, 0));
+        var inspected = shoppingTurn("看看第二款", state);
+        assertThat(inspected.text()).contains("DEV32").doesNotContain("DEV16");
+        assertThat(inspected.shoppingState().latest()).isEqualTo(state.latest());
+
+        var lighter = shoppingTurn("换成轻的", inspected.shoppingState());
+        assertThat(lighter.text()).contains("DEV16", "低于参照款").doesNotContain("DEV32", "DEV64");
+        assertThat(lighter.shoppingState().query().requirement().maxPrice()).isEqualByComparingTo("5000");
+        assertThat(lighter.shoppingState().query().requirement().purpose()).isEqualTo("java");
+        assertThat(lighter.shoppingState().query().requirement().inStock()).isTrue();
+        assertThat(lighter.shoppingState().query().lighterThan().amount()).isEqualByComparingTo("1250");
+        assertThat(shoppingTurn("第二款", lighter.shoppingState()).text()).contains("不同的推荐列表");
+
+        // 比较旧列表时同时刷新价格与库存，旧快照中的 4800 元和有货状态不能继续使用。
+        second.setPrice(new BigDecimal("5150"));
+        second.setStock(0);
+        var compared = shoppingTurn("比较上一批第一款和第二款", lighter.shoppingState());
+        assertThat(compared.bizType()).isEqualTo("product_comparison");
+        assertThat(compared.text()).contains("DEV16", "DEV32", "\"price\":5150", "\"stock\":0", "\"weightGrams\":1250")
+                .doesNotContain("\"price\":4800");
+        assertThat(compared.shoppingState()).isNull();
+
+        var budget = shoppingTurn("预算改到4300元", lighter.shoppingState());
+        assertThat(budget.text()).isEqualTo("[]");
+        assertThat(budget.shoppingState().query().requirement().maxPrice()).isEqualByComparingTo("4300");
+        assertThat(budget.shoppingState().query().lighterThan()).isEqualTo(lighter.shoppingState().query().lighterThan());
+        verify(call).content();
+    }
+
+    @Test
+    void step20ClarifiesMissingWeightAndRejectsAnExpiredExactSku() {
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(products.findListByParam(any())).thenReturn(List.of(product("DEV", "笔记本", "轻便便携")));
+        var first = sku("DEV", "FIRST", "4400", 4);
+        var second = sku("DEV", "SECOND", "4800", 3);
+        when(skus.findListByParam(any())).thenReturn(List.of(first, second));
+        when(rag.publishedProductReferences(List.of("DEV"))).thenReturn(List.of("DEV"));
+        retrieved("DEV");
+
+        var state = shoppingTurn("找5000元以内的笔记本", null).shoppingState();
+        assertThat(shoppingTurn("再便宜一点", state).text()).contains("和哪一款比较");
+        var chosen = shoppingTurn("第二款", state).shoppingState();
+        assertThat(shoppingTurn("换成轻的", chosen).text()).contains("重量未提供");
+        var cheaper = shoppingTurn("再便宜一点", chosen);
+        assertThat(cheaper.text()).contains("FIRST").doesNotContain("SECOND");
+        assertThat(cheaper.shoppingState().query().requirement().maxPrice()).isEqualByComparingTo("5000");
+        assertThat(cheaper.shoppingState().query().cheaperThan().sku().skuHash()).isEqualTo("SECOND");
+        assertThat(cheaper.shoppingState().query().effectiveRequirement().maxPrice()).isEqualByComparingTo("4799.99");
+
+        second.setPrice(null);
+        second.setStock(null);
+        var comparison = shoppingTurn("比较第一款和第二款", chosen);
+        assertThat(comparison.bizType()).isEqualTo("product_comparison");
+        assertThat(comparison.text()).contains("SECOND", "\"price\":null", "\"stock\":null", "\"weightGrams\":null");
+        assertThat(shoppingTurn("再便宜一点", chosen).text()).contains("价格未提供");
+
+        // 同商品还存在一条 SKU，已失效的第二张卡片也不能用其他规格替换。
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("DEV", "FIRST", "4400", 4)));
+        assertThat(shoppingTurn("第二款", chosen).text()).contains("已不可用", "重新找").doesNotContain("FIRST");
+        assertThat(shoppingTurn("第二款", null).text()).contains("先让我推荐");
+    }
+
+    @Test
+    void step20AddsReplacesOrRemovesOnlyTheConditionsNamedByTheUser() {
+        assertThat(ShoppingContinuation.resolve("比较轻的笔记本", null)).isNull();
+        var original = RequirementExtractor.extract("找星桥品牌、5000元以内、有货、适合写Java的笔记本",
+                new ProposedFields(null, "星桥", null, null, null, null, null, null), null);
+        var query = ShoppingSessionState.Query.of(original, null, "笔记本");
+
+        var removed = RequirementPatch.read("取消品牌限制", query).apply(query, null);
+        assertThat(removed.requirement().brand()).isNull();
+        assertThat(removed.requirement().maxPrice()).isEqualByComparingTo("5000");
+        assertThat(removed.requirement().inStock()).isTrue();
+        assertThat(removed.requirement().purpose()).isEqualTo("java");
+
+        var added = RequirementPatch.read("再加上16GB内存", removed).apply(removed, null);
+        var replaced = RequirementPatch.read("内存改成32GB", added).apply(added, null);
+        assertThat(replaced.requirement().measurements()).singleElement()
+                .satisfies(memory -> assertThat(memory.value()).isEqualByComparingTo("32"));
+        assertThat(replaced.requirement().maxPrice()).isEqualByComparingTo("5000");
+        assertThat(RequirementPatch.read("再加上6000元以内", replaced).apply(replaced, null).requirement().maxPrice())
+                .isEqualByComparingTo("5000");
+        assertThat(RequirementPatch.read("预算改到6000元", replaced).apply(replaced, null).requirement().maxPrice())
+                .isEqualByComparingTo("6000");
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void persistedStateReplaysStep17BudgetAndSameModelRegressions(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(products.findListByParam(any())).thenReturn(List.of(product("PRO", "星桥 Render16 笔记本", ""),
+                product("DEV", "星桥 Dev14 笔记本", ""), product("AIR", "星桥 Air13 笔记本", ""),
+                product("OUT", "杉羽笔记本", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("PRO", "PRO32", "7999", 7),
+                sku("DEV", "DEV16", "4699", 8), sku("DEV", "DEV32", "4999", 5),
+                sku("OUT", "NO_STOCK", "3299", 0), sku("AIR", "AIR16", "4299", 12)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("DEV", "DEV16", "16GB / 512GB"),
+                specification("DEV", "DEV32", "32GB / 1TB")));
+        when(rag.publishedProductReferences(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("PRO", "DEV", "AIR", "OUT"));
+        retrieved("PRO", "DEV", "AIR", "OUT");
+
+        // P16 说的是「换一台」，因此允许放开旧型号，价格与库存必须来自同一条规格。
+        var render = shoppingTurn("先帮我找一台星桥 Render16 笔记本。", null);
+        assertThat(render.text()).contains("PRO32").doesNotContain("DEV16");
+        if (mode == RetrievalMode.VECTOR) {
+            // 向量只提供了原来的高价型号。结构化改预算按确认过的品类从目录补入替代商品。
+            retrieved("PRO");
+        }
+        var budget = shoppingTurn("太贵了，换一台5000元以内有货的笔记本。", render.shoppingState());
+        assertThat(budget.text()).contains("DEV16", "AIR16").doesNotContain("PRO32", "NO_STOCK");
+        assertThat(budget.shoppingState().query().requirement().model()).isNull();
+
+        // P17 的「还是那款」指商品，后半句才负责替换容量并选中与之相符的具体 SKU。
+        retrieved("PRO", "DEV", "AIR", "OUT");
+        var dev = shoppingTurn("我想买一台星桥 Dev14 笔记本。", budget.shoppingState());
+        var memory = shoppingTurn("还是刚才那款，给我32GB的。", dev.shoppingState());
+        assertThat(memory.text()).contains("DEV32", "32GB / 1TB").doesNotContain("DEV16", "PRO32");
+        assertThat(memory.shoppingState().query().requirement().referencedProductId()).isEqualTo("DEV");
+    }
+
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void step20KeepsTheConfirmedLongSkuPhraseWhenOnlyBudgetChanges(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        String fragment = RequirementExtractor.normalized(PREMIUM_MATTRESS);
+        when(properties.selectShoppingPhraseMatches(any())).thenReturn(List.of(
+                new ShoppingSkuPhraseQuery.Match("BED", "GOOD", fragment, "床垫"),
+                new ShoppingSkuPhraseQuery.Match("BED", "WRONG_SIZE", fragment, "床垫")));
+        when(rag.publishedProductReferences(List.of("BED"))).thenReturn(List.of("BED"));
+        when(products.findListByParam(any())).thenReturn(List.of(product("BED", "席梦思床垫", "")));
+        var good = sku("BED", "GOOD", "899.00", 2);
+        good.setPropertyValueIds("VALUEMATERIAL-VALUESIZE190");
+        var wrongSize = sku("BED", "WRONG_SIZE", "800.00", 5);
+        wrongSize.setPropertyValueIds("VALUEMATERIAL-VALUESIZE200");
+        when(skus.findListByParam(any())).thenReturn(List.of(good, wrongSize));
+        when(properties.selectList(any())).thenReturn(List.of(specification("BED", "MATERIAL", "颜色", PREMIUM_MATTRESS),
+                specification("BED", "SIZE190", "尺寸", "120x190CM"), specification("BED", "SIZE200", "尺寸", "120x200CM")));
+
+        // 用户正常说话可省去引号和连接词。改到 850 元后，低于预算的 120×200 不能混入结果。
+        var initial = shoppingTurn("我要120x190cm" + PREMIUM_MATTRESS + "的床垫，900元以内，还要有货", null);
+        assertThat(initial.text()).contains("GOOD").doesNotContain("WRONG_SIZE");
+        var updated = shoppingTurn("预算改到850元", initial.shoppingState());
+        assertThat(updated.text()).isEqualTo("[]");
+        assertThat(updated.shoppingState().query().phrase().dimensionPatterns())
+                .isEqualTo(initial.shoppingState().query().phrase().dimensionPatterns());
+        assertThat(updated.shoppingState().query().requirement().inStock()).isTrue();
+        assertThat(shoppingTurn("预算改到899元", updated.shoppingState()).text()).contains("GOOD").doesNotContain("WRONG_SIZE");
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    /** test20 首轮由目录命中「2.7米」，即使下一轮查空，仍要能取消或直接替换这段规格。 */
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void step20RodLengthCanBeRemovedOrReplacedAfterEmptyResults(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        prepareCatalogRod();
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+        when(properties.selectShoppingPhraseMatches(any())).thenAnswer(invocation -> {
+            ShoppingSkuPhraseQuery query = invocation.getArgument(0);
+            // 按本轮实际提交的片段返回候选。保留旧片段时故意只给 2.7 米，让价格复核把它淘汰。
+            return query.terms().stream().filter(term -> term.subject().equals("鲫鱼竿"))
+                    .flatMap(term -> (switch (term.fragment()) {
+                        case "2.7米" -> List.of("ROD27");
+                        case "" -> List.of("ROD27", "ROD36", "ROD39", "ROD45", "ROD_SOLD_OUT");
+                        default -> List.<String>of();
+                    }).stream().map(hash -> new ShoppingSkuPhraseQuery.Match("ROD", hash, term.fragment(), term.subject())))
+                    .toList();
+        });
+        var initial = shoppingTurn("找2.7米、35元以内、有货的鲫鱼竿", null);
+        assertThat(initial.text()).contains("ROD27").doesNotContain("ROD36");
+        var empty = shoppingTurn("太贵了，换成20元以内、有货的鱼竿", initial.shoppingState());
+        assertThat(empty.text()).isEqualTo("[]");
+        var restored = shoppingTurn("取消长度限制", empty.shoppingState());
+        assertThat(restored.shoppingState().latest().positions()).extracting(ShoppingSessionState.SkuReference::skuHash)
+                .containsExactlyInAnyOrder("ROD36", "ROD39");
+        assertThat(restored.shoppingState().query().requirement().inStock()).isTrue();
+        assertThat(restored.shoppingState().query().requirement().maxPrice()).isEqualByComparingTo("20");
+
+        var shorter = shoppingTurn("3.6米的", restored.shoppingState());
+        assertThat(shorter.text()).contains("ROD36").doesNotContain("ROD39");
+        var longer = shoppingTurn("还是刚才那款，给我3.9米的", shorter.shoppingState());
+        assertThat(longer.text()).contains("ROD39").doesNotContain("ROD36");
+        var below = shoppingTurn("预算改到19元", longer.shoppingState());
+        assertThat(below.text()).isEqualTo("[]");
+        assertThat(shoppingTurn("预算改到19.50元", below.shoppingState()).text()).contains("ROD39").doesNotContain("ROD36");
+        // 另一条路径直接换长度，用户无需先说「取消长度限制」。
+        assertThat(shoppingTurn("3.6米的", empty.shoppingState()).text()).contains("ROD36").doesNotContain("ROD39");
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    /** 取消长度要检查附加片段，同时保护长款名内的数字、独立重量和整组长宽。 */
+    @Test
+    void step20OnlyRemovesTheRequestedNumericFragment() {
+        var phrase = RequirementExtractor.catalogSkuPhrase("我要120x190cm【22cm厚偏硬】【2.7米】【500克】的床垫");
+        var original = ShoppingSessionState.Query.of(phrase.constraints(), phrase, "床垫");
+        var updated = RequirementPatch.read("取消长度限制", original).apply(original, null);
+        assertThat(updated.phrase().terms().getFirst().fragment()).isEqualTo("22cm厚偏硬");
+        assertThat(updated.phrase().requiredAttributes()).extracting(ShoppingSkuPhraseQuery.Term::fragment).containsExactly("500克");
+        assertThat(updated.phrase().dimensionPatterns()).isNotEmpty().isEqualTo(phrase.dimensionPatterns());
+        var noSize = RequirementPatch.read("取消尺寸限制", updated).apply(updated, null);
+        assertThat(noSize.phrase().dimensionPatterns()).isEmpty();
+        assertThat(noSize.phrase().terms()).isEqualTo(updated.phrase().terms());
+    }
+
+    /** test21 先看旧批次再看最新批次。查看动作只能改变选中项，后续比较仍按两批最初的顺序取值。 */
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void step20LatestBatchSelectionKeepsBothListsForComparison(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        prepareCatalogRod();
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("ROD"));
+        retrieved("ROD");
+        var first = shoppingTurn("帮我找20元以内有货的鱼竿，价格从低到高", null);
+        var lists = shoppingTurn("预算改到22元到30元", first.shoppingState()).shoppingState();
+        assertThat(shoppingTurn("第二款", lists).text()).contains("不同的推荐列表");
+        var old = shoppingTurn("上一批第二款", lists);
+        assertThat(old.text()).contains("ROD39");
+        var latest = shoppingTurn("最新一批第二款", old.shoppingState());
+        assertThat(latest.text()).contains("ROD48").doesNotContain("ROD39");
+        var state = latest.shoppingState();
+        assertThat(state).isEqualTo(lists.select(lists.latest().positions().get(1)));
+        assertThat(shoppingTurn("比较上一批第一款和最新一批第二款", state).text()).containsSubsequence("ROD36", "ROD48");
+        assertThat(shoppingTurn("比较最新一批第一款和第二款", state).text()).containsSubsequence("ROD45", "ROD48");
+        assertThat(shoppingTurn("看看最新一批的第2款", state).text()).contains("ROD48");
+        assertThat(shoppingTurn("最新一批第三款", state).text()).contains("没有你说的序号");
+        assertThat(shoppingTurn("最新一批第二款", null).text()).contains("先让我推荐");
+    }
+
+    /** test22 使用同一份女装目录逐步放开颜色和尺码。上次只命中一件 3XL 时也要恢复分类的完整候选。 */
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void step20RemovingLastSizeRestoresTheCategoryAndKeepsLaterEditsScoped(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        mockClothingCategories();
+        var women = List.of(catalogProduct("W1", "毛衣", "WOMEN"), catalogProduct("W2", "针织衫", "WOMEN"),
+                catalogProduct("W3", "卫衣", "WOMEN"));
+        // 额外放入一件男装 L 作为干扰，漏掉分类过滤的查询会得到它。
+        var mixed = new java.util.ArrayList<>(women);
+        mixed.add(catalogProduct("M1", "男士卫衣", "MEN"));
+        when(products.findListByParam(any())).thenAnswer(invocation -> {
+            ProductInfoQuery query = invocation.getArgument(0);
+            return "WOMEN".equals(query.getCategoryId()) ? women : query.getpCategoryId() != null ? List.of() : mixed;
+        });
+        when(properties.selectShoppingProductIds(any())).thenAnswer(invocation -> {
+            ShoppingSkuQuery query = invocation.getArgument(0);
+            return query.categoryIds().contains("WOMEN") ? List.of("W1", "W2", "W3") : List.of("W1", "W2", "W3", "M1");
+        });
+        when(rag.publishedProductReferences(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(skus.findListByParam(any())).thenReturn(List.of(
+                clothingSku("W1", "GREENXL", "G", "X", "39.90"), clothingSku("W1", "GREENL", "G", "L", "39.90"),
+                clothingSku("W2", "PINKL", "P", "L", "49.90"), clothingSku("W2", "PINK3XL", "P", "T", "49.90"),
+                clothingSku("W3", "BLUEL", "B", "L", "79.90"), clothingSku("M1", "MENL", "B", "L", "89.90")));
+        when(properties.selectList(any())).thenReturn(List.of(
+                catalogProperty("W1", "G", "颜色", "绿色"), catalogProperty("W1", "X", "尺码", "XL"),
+                catalogProperty("W1", "L", "尺码", "L"), catalogProperty("W2", "P", "颜色", "粉色"),
+                catalogProperty("W2", "L", "尺码", "L"), catalogProperty("W2", "T", "尺码", "3XL"),
+                catalogProperty("W3", "B", "颜色", "蓝色"), catalogProperty("W3", "L", "尺码", "L"),
+                catalogProperty("M1", "B", "颜色", "蓝色"), catalogProperty("M1", "L", "尺码", "L")));
+        var xl = shoppingTurn("我要XL码的女装", null);
+        var green = shoppingTurn("再加上绿色", xl.shoppingState());
+        assertThat(green.text()).contains("GREENXL").doesNotContain("GREENL");
+        var large = shoppingTurn("尺码改成L", green.shoppingState());
+        assertThat(large.text()).contains("GREENL").doesNotContain("PINKL");
+        var pink = shoppingTurn("颜色改成粉色", large.shoppingState());
+        assertThat(pink.text()).contains("PINKL").doesNotContain("GREENL");
+        var allColors = shoppingTurn("取消颜色限制", pink.shoppingState());
+        assertThat(allColors.text()).contains("GREENL", "PINKL", "BLUEL");
+        var one = shoppingTurn("尺码改成3XL", allColors.shoppingState());
+        assertThat(one.text()).contains("PINK3XL").doesNotContain("GREENL", "BLUEL");
+        var category = shoppingTurn("我想要女装", null);
+        for (String cancel : List.of("取消尺码限制", "取消尺寸限制")) {
+            var all = shoppingTurn(cancel, one.shoppingState());
+            assertThat(all.bizData()).isEqualTo(category.bizData()).contains("W1", "W2", "W3").doesNotContain("M1");
+            assertThat(all.shoppingState().query().requirement()).isEqualTo(category.shoppingState().query().requirement());
+            var again = shoppingTurn("尺码改为L", all.shoppingState());
+            assertThat(again.shoppingState().query().requirement().category()).isEqualTo("女装");
+            assertThat(again.text()).contains("GREENL", "PINKL", "BLUEL").doesNotContain("PINK3XL", "MENL");
+        }
+        verifyNoInteractions(client, vectors, keywords);
+    }
+
+    /** 以同一会话推进消息版本，并把上个成功回答的结构化状态交给下一轮，模拟持久化后重新读取。 */
+    private ChatComponent.Answer shoppingTurn(String text, ShoppingSessionState saved) {
+        message.setMessageId(message.getMessageId() + 1);
+        message.setUserMessage(text);
+        when(conversations.loadShoppingState(message)).thenReturn(saved);
+        return component.answer(message, execution, ignored -> {}).block();
     }
 
     @Test

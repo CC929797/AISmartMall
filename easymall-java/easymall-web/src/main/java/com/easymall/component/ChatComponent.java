@@ -1,10 +1,17 @@
 package com.easymall.component;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.component.shopping.ComparisonResult;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.component.shopping.RequirementExtractor.ProposedFields;
+import com.easymall.component.shopping.RequirementPatch;
+import com.easymall.component.shopping.ShoppingContinuation;
 import com.easymall.component.shopping.ShoppingFollowUp;
 import com.easymall.component.shopping.ShoppingRequirement;
+import com.easymall.component.shopping.ShoppingSessionState;
+import com.easymall.component.shopping.ShoppingSessionState.Query;
+import com.easymall.component.shopping.ShoppingSessionState.ReferenceFact;
+import com.easymall.component.shopping.ShoppingSessionState.SkuReference;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.configuration.AiStreamCancellation;
 import com.easymall.configuration.ShoppingSearchProperties;
@@ -20,6 +27,7 @@ import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.query.OrderInfoQuery;
+import com.easymall.service.AiConversationService;
 import com.easymall.service.AiStageRunner;
 import com.easymall.service.AiStageRunner.Phase;
 import com.easymall.service.AiTaskRegistry.Execution;
@@ -63,6 +71,7 @@ import java.util.Optional;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * 组织一次 AI 回答的业务流程，根据意图选择商品搜索、订单查询、操作指引或普通对话。
@@ -79,6 +88,8 @@ public class ChatComponent {
 
     @Resource
     private AiHistoryContext historyContext;
+    @Resource
+    private AiConversationService aiConversationService;
     @Resource
     private AiStageRunner stages;
     @Resource
@@ -113,32 +124,244 @@ public class ChatComponent {
      * @return 完整回答，消息已取消时为空
      */
     public Mono<Answer> answer(AgentMessage message, Execution execution, Consumer<String> sendChunk) {
-        // 历史读取属于查询阶段。只加载一次，意图识别和普通问答复用同一份上下文。
-        // 限制AI等待历史查询结果时间，如果超出默认的10秒，则查询超时
-        return stages.blocking(message, execution, Phase.QUERY, () -> historyContext.load(message))
-                .flatMap(history -> {
-                    var followUp = ShoppingFollowUp.resolve(message.getUserMessage(), history);
-                    String question = followUp.question();
-                    // 「还是刚才那款」等追问应继续使用历史商品范围。只有独立问句才尝试下面三种目录解释。
-                    // 分类是完整分类名，规格请求已有属性条件，短语请求则保留「属性片段 + 商品词」的候选分界。
-                    String category = followUp.usesHistory() ? null : RequirementExtractor.catalogBrowseName(question);
-                    // 获取SKU请求
-                    var skuRequest = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuRequest(question);
-                    // 获取SKU短语
-                    var skuPhrase = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuPhrase(question);
-                    //如果分类、规格请求和短语都不存在，则根据意图模型回答
-                    if (category == null && skuRequest == null && skuPhrase == null) {
-                        return answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp);
+        // 入口先判断本轮是否在操作已经展示的商品。像「第二款」只有结合会话状态才能确定要操作的 SKU。
+        // 状态读取、追问解析和按需加载历史共用 QUERY 阶段，受查询超时配置与本轮取消信号约束。
+        return stages.blocking(message, execution, Phase.QUERY, () -> loadShoppingContext(message))
+                .flatMap(context -> {
+                    //如果本轮识别出接续动作，代表此对话为接着上一轮
+                    if (context.continuation() != null) {
+                        // 已识别为查看、比较、调整或需要澄清的导购追问，直接使用对应的业务分支。
+                        // 继续导购
+                        return continueShopping(message, execution, context.state(), context.continuation())
+                                .map(answer -> publishShoppingResult(answer, message.getMessageId(), context.state(), true));
                     }
-                    // 目录查询使用查询阶段的超时和取消控制。只有返回 Optional.empty() 时，才继续调用意图模型。
-                    return stages.blocking(message, execution, Phase.QUERY,
-                                    // 分类查询看截取到的分类能否直接返回商品结果
-                                    // 并有10秒的查询时间，如果超过10秒则查询超时
-                                    () -> call("PRODUCT_LOOKUP_FAILED", () -> browseRequestedCatalog(category, skuRequest, skuPhrase)))
-                            .flatMap(result -> result.map(Mono::just).orElseGet(() ->
-                                    // 如果根据分类查询的商品结果为null，则继续使用意图模型回答
-                                    answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp)));
+                    // 其他问法仍使用原有目录优先、意图识别和历史目标补答的处理顺序。
+                    return answerNewOrLegacy(message, execution, sendChunk, context.history(), context.state());
                 });
+    }
+
+    /**
+     * 读取处理本轮消息需要的上下文。先从当前会话读取结构化导购状态，
+     * 再用用户本轮原话判断能否接续这份状态。
+     *
+     * <p>以「看看第二款」为例，解析器根据会话中保存的展示顺序得到商品 ID 和 SKU 哈希，
+     * 后续由查看分支回查当前的价格和库存。如果序号有歧义，解析器会给出澄清动作。</p>
+     *
+     * @param message 已受理的当前消息，包含用户 ID、会话 ID、消息 ID 以及本轮原话
+     * @return 导购状态、追问解析结果，以及普通回答或旧流程需要的历史
+     */
+    private ShoppingContext loadShoppingContext(AgentMessage message) {
+        // 按当前用户、会话和活动消息读取已提交的导购状态。第一次导购时这个值可以为空。
+        var state = aiConversationService.loadShoppingState(message);
+        // 将本轮原话与该会话展示过的商品关联起来。序号、预算调整等问法需要用到这份状态。
+        // 识别用户是否正在操作当前会话的推荐结果
+        var continuation = ShoppingContinuation.resolve(message.getUserMessage(), state);
+        // 未命中接续规则时才加载聊天历史，供普通意图识别与旧版的商品目标补答使用。
+        return new ShoppingContext(state, continuation, continuation == null ? historyContext.load(message) : null);
+    }
+
+    /**
+     * 回答入口内部使用的本轮上下文。把读取结果和解析结果一起交给后续分支。
+     * 这个 record 的生命周期限于本次回答。跨轮保存的数据由 {@link ShoppingSessionState} 承载。
+     *
+     * @param state 当前会话保存的结构化导购状态，包括已生效的条件、卡片顺序和选中的 SKU。首次导购时可以为空
+     * @param continuation 本轮识别出的接续动作，例如查看第二款、修改预算或澄清引用。独立问句或未命中规则时为空
+     * @param history 普通回答和旧版导购接续所需的历史上下文。已经识别出接续动作时跳过历史加载，此字段为空
+     */
+    private record ShoppingContext(ShoppingSessionState state, ShoppingContinuation continuation, AiHistoryContext.History history) {}
+
+    /**
+     * 首次找商品或补答旧版追问。普通文本及订单回答不会触碰会话的导购需求。
+     */
+    private Mono<Answer> answerNewOrLegacy(AgentMessage message, Execution execution, Consumer<String> sendChunk,
+                                           AiHistoryContext.History history, ShoppingSessionState prior) {
+        //根据用户本轮原话和近期会话，查询上一次会话的内容
+        var followUp = ShoppingFollowUp.resolve(message.getUserMessage(), history);
+        // 解析用户本轮原话，获取分类、规格条件、可提交给目录的候选分界和条件的词
+        String question = followUp.question();
+        // 获取分类、规格条件、可提交给目录的候选分界和条件的词，如果使用了历史则为空
+        String category = followUp.usesHistory() ? null : RequirementExtractor.catalogBrowseName(question);
+        // 获取可提交给目录的候选分界和条件的词，如果使用了历史则为空
+        var skuRequest = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuRequest(question);
+        // 获取可提交给目录的候选分界和条件的词，如果使用了历史则为空
+        var skuPhrase = followUp.usesHistory() ? null : RequirementExtractor.catalogSkuPhrase(question);
+        Mono<Answer> reply = category == null && skuRequest == null && skuPhrase == null
+                // 如果从此对话没有查到分类、规格条件、可提交给目录的候选分界和条件的词,就根据
+                ? answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp)
+                // 否则直接根据所截取的所有条件开始查询具体的商品，并设置如果查询超过10秒就算作超时
+                : stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED",
+                                () -> browseRequestedCatalog(category, skuRequest, skuPhrase, question)))
+                        // 如果根据所有的条件查询后的result不为null,则直接返回结果
+                        .flatMap(result -> result.map(Mono::just).orElseGet(() ->
+                                // 如果查询结果为null，则直接开始分析意图然后查询
+                                answerByIntent(message, execution, sendChunk, history.modelMessages(), followUp)));
+
+        // 返回结果并发布购物结果
+        return reply.map(answer -> publishShoppingResult(answer, message.getMessageId(), prior, followUp.usesHistory()));
+    }
+
+    /**
+     * 只有新推荐列表才创建新版本。选择历史 SKU 和比较两款不会改变原卡片的序号。
+     */
+    private static Answer publishShoppingResult(Answer answer, Integer messageId, ShoppingSessionState prior, boolean continuingTopic) {
+        var state = answer.shoppingState();
+        return state == null || state.latest().messageId() != null ? answer : answer.withState(state.publish(messageId, prior, continuingTopic));
+    }
+
+    /**
+     * 继续导购
+     * 根据会话状态继续浏览。接续动作可能包含商品序号，需要解析成引用后再查询。
+     * 序号已解析成 SKU 引用后再查当前商品状态。任何引用失效时先回应失效，避免误用另一个规格。
+     */
+    private Mono<Answer> continueShopping(AgentMessage message, Execution execution, ShoppingSessionState state, ShoppingContinuation continuation) {
+        return switch (continuation.kind()) {
+            case CLARIFY -> Mono.just(Answer.chat(continuation.clarification()));
+            case EDIT -> continueSearch(message, execution, state, continuation);
+            case VIEW, COMPARE -> stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> {
+                var references = continuation.references();
+                var fresh = productFacts.readReferences(references, ragDataTask::publishedProductReferences);
+                if (references.stream().anyMatch(reference -> !fresh.containsKey(reference))) {
+                    return staleShoppingReference(continuation.kind() == ShoppingContinuation.Kind.COMPARE);
+                }
+                if (continuation.kind() == ShoppingContinuation.Kind.VIEW) {
+                    var selected = references.getFirst();
+                    return productAnswer(List.of(fresh.get(selected))).withState(state.select(selected));
+                }
+                var items = references.stream().map(reference -> ComparisonResult.Item.from(fresh.get(reference))).toList();
+                return Answer.card(UserIntentEnum.PRODUCT_COMPARISON, List.of(new ComparisonResult(items)), List.of());
+            }));
+        };
+    }
+
+    /**
+     * 合并显式条件后重跑检索。参照价与重量在独立的查询阶段刷新，原有预算和用途仍在状态中。
+     */
+    private Mono<Answer> continueSearch(AgentMessage message, Execution execution, ShoppingSessionState state,
+                                        ShoppingContinuation continuation) {
+        var patch = RequirementPatch.read(continuation.text(), state.query());
+        // 「太贵了，改成 25 元以内」属于绝对预算更新。「再便宜一点」才需要查参照价。
+        boolean relativePrice = continuation.cheaper() && !patch.values().hasPriceConstraint();
+        boolean relativeWeight = continuation.lighter();
+        SkuReference reference = continuation.referenceForRelative(state);
+        // 如果有相对价格或相对重量，则需要一个参照款
+        if ((relativePrice || relativeWeight) && reference == null) {
+            return Mono.just(Answer.chat("你想和哪一款比较？请先告诉我是最新一批的第几款，或先选中一款。"));
+        }
+        // 明确的同款改尺码/容量才锁定商品。「更轻」或「更便宜」允许在原条件下寻找其他商品。
+        String productId = continuation.sameProduct() && !relativePrice && !relativeWeight && !patch.replaceProduct()
+                ? reference != null ? reference.productId() : continuation.singleProduct(state) : null;
+        // 如果是明确的同款改尺码/容量但未指定商品，则询问商品目标
+        if (continuation.sameProduct() && !relativePrice && !relativeWeight && !patch.replaceProduct() && productId == null) {
+            return Mono.just(Answer.askProductTarget());
+        }
+        // 如果没有相对价格或相对重量，则需要一个参照款
+        if (!relativePrice && !relativeWeight && !patch.changesConditions() && !continuation.repeats()) {
+            return Mono.just(Answer.chat("你想调整哪项条件？例如「预算改到 500 元」或「尺码改成 XL」。"));
+        }
+        // 应用条件更新
+        Query updated = patch.apply(state.query(), productId);
+        if (updated.requirement().clarification() != null) {
+            return Mono.just(Answer.chat(updated.requirement().clarification()));
+        }
+        if (reference == null || (!relativePrice && !relativeWeight && !continuation.sameProduct())) {
+            return rerunShopping(message, execution, state, updated);
+        }
+        return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED",
+                        () -> productFacts.readReferences(List.of(reference), ragDataTask::publishedProductReferences)))
+                .flatMap(fresh -> {
+                    var card = fresh.get(reference);
+                    if (card == null) {
+                        return Mono.just(staleShoppingReference(false));
+                    }
+                    // 规格仍在售但尚未登记价格时可以查看。建立相对预算之前必须找到有价格的参照款。
+                    if (relativePrice && card.price() == null) {
+                        return Mono.just(Answer.chat("参照款的价格未提供。你可以给出预算上限，或选一款已登记价格的商品。"));
+                    }
+                    var weight = relativeWeight ? ProductFactService.verifiedWeightGrams(card.specifications()) : null;
+                    if (relativeWeight && weight == null) {
+                        return Mono.just(Answer.chat("参照款的重量未提供。你可以指定重量上限，或改用另一款有重量资料的商品作为参照。"));
+                    }
+                    var query = new Query(updated.requirement(), updated.phrase(), updated.recallText(),
+                            relativePrice ? new ReferenceFact(reference, card.price(), card.factsReadAt()) : updated.cheaperThan(),
+                            relativeWeight ? new ReferenceFact(reference, weight, card.factsReadAt()) : updated.lighterThan());
+                    return rerunShopping(message, execution, state, query);
+                });
+    }
+
+    private static Answer staleShoppingReference(boolean comparing) {
+        return Answer.chat((comparing ? "要比较的规格中有一款已不可用。" : "你引用的那款规格已不可用。")
+                + "可以说「按原条件重新找」，我会用当前商品资料再查一次。");
+    }
+
+    /**
+     * 复用步骤 18/19 的目录核验和召回。目录片段、整组尺寸与相对条件在同一条 SKU 上全部验证。
+     * 改同款规格时直接查询该产品，两种向量模式都无需再次通过语义猜测商品归属。
+     */
+    private Mono<Answer> rerunShopping(AgentMessage message, Execution execution, ShoppingSessionState state, Query updated) {
+        var requirement = updated.effectiveRequirement();
+        String recallText = continuationRecallText(updated);
+        if (updated.phrase() != null || requirement.referencedProductId() != null) {
+            return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> {
+                if (updated.phrase() != null) {
+                    var verified = productFacts.matchCatalogPhrase(updated.phrase().withConstraints(requirement),
+                            ragDataTask::publishedProductReferences);
+                    var stored = new Query(updated.requirement(), verified.phrase().withConstraints(updated.requirement()), recallText,
+                            updated.cheaperThan(), updated.lighterThan());
+                    return productAnswer(orderedCards(verified.matches().stream().map(ProductMatch::card).toList(), requirement), stored);
+                }
+                List<String> ids = ragDataTask.publishedProductReferences(List.of(requirement.referencedProductId()));
+                var cards = matchProductCards(ids, requirement).stream().map(ProductMatch::card).toList();
+                return productAnswer(orderedCards(cards, requirement), updated);
+            }));
+        }
+        var prior = state.latest().positions().stream().map(SkuReference::productId).distinct().toList();
+        var followUp = new ShoppingFollowUp(recallText, ShoppingFollowUp.Kind.PRICE_CHANGE, null, prior);
+        var intent = new IntentResult(Intent.PRODUCT_SEARCH, null, null, null, null, null);
+        // 取消最后一个筛选条件后，「女装」应与新会话直接找女装走同一分类入口。
+        // 上轮 3XL 可能只剩一件商品，不能用它代替整个分类。用完整需求比较，防止跳过仍有效的预算、库存或用途。
+        boolean categoryOnly = requirement.category() != null
+                && requirement.equals(ShoppingRequirement.forCategory(requirement.category()));
+        // 分类存在但无可售商品时保留空卡片。目录不认识这个商品词时，才按配置交给 vector 或 hybrid 召回。
+        Mono<Answer> result;
+        if (categoryOnly || !requirement.attributes().isEmpty()) {
+            result = stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED",
+                            () -> categoryOnly ? browseCatalog(requirement.category()) : browseCatalogSkus(requirement, recallText)))
+                    .flatMap(answer -> answer.map(Mono::just).orElseGet(() ->
+                            searchByMode(message, execution, intent, followUp, requirement)));
+        } else {
+            result = searchByMode(message, execution, intent, followUp, requirement);
+        }
+        return result.flatMap(answer -> {
+            if (!answer.shoppingState().latest().positions().isEmpty() || requirement.category() == null
+                    || (!requirement.hasSkuConstraints() && !requirement.hasExactTarget())) {
+                return Mono.just(answer.withQuery(updated));
+            }
+            // 调整预算后，旧款可能正好是向量召回里唯一命中的结果。此时按已确认的品类找其他候选，
+            // 例如 Render16 超过 5000 元时，仍可回查同品类的 Dev14 和 Air13 的真实价格及库存。
+            return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> {
+                var ids = ragDataTask.publishedProductReferences(productFacts.continuationCandidateIds(requirement.category()));
+                var checked = matchProductCards(ids, requirement);
+                int bestEvidence = checked.stream().mapToInt(ProductMatch::supportedPreferences).max().orElse(0);
+                if (bestEvidence == 0 && (requirement.purpose() != null || !requirement.preferences().isEmpty())) {
+                    // 目录补入的商品没有用途或偏好依据时，维持空结果，避免引回步骤 17 的无依据推荐。
+                    return answer.withQuery(updated);
+                }
+                var cards = checked.stream().filter(match -> match.supportedPreferences() == bestEvidence)
+                        .map(ProductMatch::card).toList();
+                return productAnswer(orderedCards(cards, requirement), updated);
+            }));
+        });
+    }
+
+    /**
+     * 重新召回使用仍有效的品类、型号和用途。被取消或替换的旧条件不再拼回召回问句。
+     */
+    private static String continuationRecallText(Query query) {
+        var requirement = query.requirement();
+        var terms = Stream.of(requirement.category(), requirement.brand(), requirement.model(), requirement.purpose(),
+                        String.join(" ", requirement.preferences()))
+                .filter(term -> term != null && !term.isBlank()).toList();
+        return terms.isEmpty() ? query.recallText() : String.join(" ", terms);
     }
 
     /**
@@ -153,14 +376,21 @@ public class ChatComponent {
     private Mono<Answer> answerByIntent(AgentMessage message, Execution execution, Consumer<String> sendChunk,
                                         List<Message> history, ShoppingFollowUp followUp) {
         // 短规格、换预算和回复商品名称均由已校验的上一轮上下文确定归属。
+        // 如果分析意图时间超过15秒则为超时
         return stages.blocking(message, execution, Phase.INTENT, () -> analyzeIntent(message, history, followUp))
+                // 意图识别结果，根据结果进行相应的处理，返回 Mono<Answer>
                 .flatMap(result -> switch (followUp.usesHistory() ? Intent.PRODUCT_SEARCH : result.intent()) {
+                    // 商品查询
                     case PRODUCT_SEARCH -> searchProduct(message, execution, result, followUp);
+                    // 查询订单
                     case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
                             () -> queryOrder(message, result.target()));
+                    // 订单相关操作
                     case REFUND, CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
                             Mono.just(orderGuidance(result.intent(), result.target()));
+                    // 澄清意图
                     case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
+                    // 普通聊天对话
                     case CHAT -> chat(message, execution, history, sendChunk);
                 });
     }
@@ -172,10 +402,11 @@ public class ChatComponent {
     private Optional<Answer> browseCatalog(String category) {
         return productFacts.catalogCandidateIds(category).map(ids -> {
             List<String> published = ragDataTask.publishedProductReferences(ids);
-            List<RecommendationResult> cards = productFacts.match(published, ShoppingRequirement.forCategory(category))
+            var requirement = ShoppingRequirement.forCategory(category);
+            List<RecommendationResult> cards = productFacts.match(published, requirement)
                     .stream().map(ProductMatch::card).toList();
 
-            return productAnswer(cards);
+            return productAnswer(cards, Query.of(requirement, null, category));
         });
     }
 
@@ -187,15 +418,17 @@ public class ChatComponent {
      * @param category 从「找女装」一类请求中识别出的完整分类名，可为空
      * @param skuRequest 规则能够直接提取的规格请求，可为空
      * @param skuPhrase 需要目录验证的规格片段及分界，可为空
+     * @param question 商品原问句，目录未提供品类时保留用于下一轮召回
      * @return 已确定的目录答案，包括空卡片。为空 Optional 时由意图识别继续处理
      */
     private Optional<Answer> browseRequestedCatalog(String category, RequirementExtractor.CatalogSkuRequest skuRequest,
-                                                       RequirementExtractor.CatalogSkuPhrase skuPhrase) {
+                                                       RequirementExtractor.CatalogSkuPhrase skuPhrase, String question) {
         // 如果有明确的 SKU 请求，则优先使用目录查询
         if (skuPhrase != null && skuPhrase.hasFixedSkuConditions()) {
             // 完整长宽、引号和明确的并列规格都能直接查询。无合格 SKU 时应回空卡片，避免后续只应用部分条件。
             // 包在 Optional 中的空卡片已是本轮答案。直接返回它可以保留用户原本的所有限制。
-            return Optional.of(browseCatalogPhrase(skuPhrase).orElseGet(() -> productAnswer(List.of())));
+            return Optional.of(browseCatalogPhrase(skuPhrase, question)
+                    .orElseGet(() -> productAnswer(List.of(), Query.of(skuPhrase.constraints(), skuPhrase, question))));
         }
         // 尝试分类查询
         Optional<Answer> catalog = category == null ? Optional.empty() : browseCatalog(category);
@@ -204,7 +437,7 @@ public class ChatComponent {
             return catalog;
         }
         // 尝试规格查询
-        Optional<Answer> variants = skuRequest == null ? Optional.empty() : browseCatalogSkus(skuRequest.requirement());
+        Optional<Answer> variants = skuRequest == null ? Optional.empty() : browseCatalogSkus(skuRequest.requirement(), question);
         if (variants.isPresent()) {
             return variants;
         }
@@ -213,25 +446,28 @@ public class ChatComponent {
                 && skuRequest.requirement().attributes().stream().anyMatch(attribute -> !attribute.property().isEmpty());
         if (!namedProperty && skuPhrase != null) {
             // 未指定属性名时可让目录确认这些候选分界。若都没有依据，仍可走常规导购识别。
-            variants = browseCatalogPhrase(skuPhrase);
+            variants = browseCatalogPhrase(skuPhrase, question);
         }
-        return skuRequest != null && skuRequest.explicit() ? variants.or(() -> Optional.of(productAnswer(List.of()))) : variants;
+        return skuRequest != null && skuRequest.explicit() ? variants.or(() ->
+                Optional.of(productAnswer(List.of(), Query.of(skuRequest.requirement(), null, question)))) : variants;
     }
 
     /**
      * 用真实命中的 SKU 生成卡片。同一床垫的两个尺寸都匹配时，可以各自出卡并带上对应的规格哈希。
      * 商品详情页据卡片哈希预选规格，价格和库存也来自这同一条 SKU。
      */
-    private Optional<Answer> browseCatalogPhrase(RequirementExtractor.CatalogSkuPhrase phrase) {
-        var matches = productFacts.matchCatalogPhrase(phrase, ragDataTask::publishedProductReferences);
-        var cards = matches.stream().map(ProductMatch::card).toList();
-        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, phrase.constraints())));
+    private Optional<Answer> browseCatalogPhrase(RequirementExtractor.CatalogSkuPhrase phrase, String question) {
+        var verified = productFacts.matchCatalogPhrase(phrase, ragDataTask::publishedProductReferences);
+        var cards = verified.matches().stream().map(ProductMatch::card).toList();
+        // 保存实际通过核验的分界。用户之后改预算时继续用这一组长宽和款名查询。
+        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, phrase.constraints()),
+                Query.of(phrase.constraints(), verified.phrase(), question)));
     }
 
     /**
      * 按目录规格查候选，重新核对发布状态和实时 SKU 数据。只有最终通过校验的商品才生成卡片。
      */
-    private Optional<Answer> browseCatalogSkus(ShoppingRequirement requirement) {
+    private Optional<Answer> browseCatalogSkus(ShoppingRequirement requirement, String question) {
         List<String> ids = productFacts.catalogSkuCandidateIds(requirement);
         if (ids.isEmpty()) {
             return Optional.empty();
@@ -241,7 +477,8 @@ public class ChatComponent {
         var matches = requirement.attributes().stream().anyMatch(ShoppingRequirement.Attribute::fragment)
                 ? productFacts.matchSkus(published, requirement) : matchProductCards(published, requirement);
         var cards = matches.stream().map(ProductMatch::card).toList();
-        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, requirement)));
+        return cards.isEmpty() ? Optional.empty() : Optional.of(productAnswer(orderedCards(cards, requirement),
+                Query.of(requirement, null, question)));
     }
 
     /**
@@ -380,10 +617,11 @@ public class ChatComponent {
         if (!followUp.usesHistory() && !requirement.attributes().isEmpty()
                 && requirement.purpose() == null && requirement.preferences().isEmpty()) {
             // 尝试分类查询，并设置分类查询的超时时间为 10 秒
-            return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> browseCatalogSkus(requirement)))
+            return stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED", () -> browseCatalogSkus(requirement, question)))
                     // 如果没有分类查询结果，则使用混合模式查询
                     .flatMap(result -> result.map(Mono::just).orElseGet(() -> searchByMode(message, execution, intent, followUp, requirement)));
         }
+
         return searchByMode(message, execution, intent, followUp, requirement);
     }
 
@@ -395,7 +633,8 @@ public class ChatComponent {
         // 如果设定的检索模式为混合模式，则先向量召回，再关键词过滤(后续确定的检索模式都会混合检索)
         // 混合模式先向量召回，再关键词过滤
         if (shoppingSearchProperties.getRetrievalMode() == RetrievalMode.HYBRID) {
-            return searchHybrid(message, execution, intent.data(), requirement, followUp);
+            return searchHybrid(message, execution, intent.data(), requirement, followUp)
+                    .map(answer -> answer.withQuery(Query.of(requirement, null, followUp.question())));
         }
 
         // 预算问法与混合模式共用清理规则。「20元以下的鱼竿」和「20块钱以下的鱼竿」都用商品词召回。
@@ -419,7 +658,7 @@ public class ChatComponent {
                     return stages.blocking(message, execution, Phase.QUERY,
                                     () -> call("PRODUCT_LOOKUP_FAILED", () -> matchProducts(ids, priorIds, requirement)))
                             .flatMap(matches -> recommend(message, execution, documents, matches, requirement, followUp, searchQuery, intent.data()));
-                });
+                }).map(answer -> answer.withQuery(Query.of(requirement, null, question)));
     }
 
     /**
@@ -606,9 +845,15 @@ public class ChatComponent {
      * @return 商品回答
      */
     private static Answer productAnswer(List<RecommendationResult> results) {
+        return productAnswer(results, null);
+    }
+
+    /** 用同一批已截取的卡片生成 JSON 和位置引用，确保保存的序号与浏览器所见一致。 */
+    private static Answer productAnswer(List<RecommendationResult> results, Query query) {
         List<RecommendationResult> cards = results.stream().limit(RECOMMENDATION_LIMIT).toList();
         // 卡片可按 SKU 分开，历史里的商品引用仍按商品去重，避免同一款的多个规格触发「你指哪款」。
-        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, cards, cards.stream().map(RecommendationResult::productId).distinct().toList());
+        return Answer.card(UserIntentEnum.PRODUCT_SEARCH, cards, cards.stream().map(RecommendationResult::productId).distinct().toList())
+                .withState(ShoppingSessionState.pending(query, cards));
     }
 
     /**
@@ -809,8 +1054,23 @@ public class ChatComponent {
      * @param text AI回复内容
      * @param bizData 业务数据
      * @param errorCode 错误码
+     * @param shoppingState 本轮产生的导购状态，普通文本和比较卡为空，由终态事务决定是否提交
      */
-    public record Answer(String bizType, String text, String bizData, String errorCode) {
+    public record Answer(String bizType, String text, String bizData, String errorCode, ShoppingSessionState shoppingState) {
+        public Answer(String bizType, String text, String bizData, String errorCode) {
+            this(bizType, text, bizData, errorCode, null);
+        }
+
+        /** 更新附带的导购状态，同时保留已有的卡片协议和历史业务字段。 */
+        private Answer withState(ShoppingSessionState state) {
+            return new Answer(bizType, text, bizData, errorCode, state);
+        }
+
+        /** 召回时使用的是生效条件，状态中保存原预算和独立的相对参照，方便下一轮继续更新。 */
+        private Answer withQuery(Query query) {
+            return shoppingState == null ? this : withState(new ShoppingSessionState(shoppingState.schemaVersion(),
+                    query, shoppingState.latest(), shoppingState.previous(), shoppingState.selected()));
+        }
         /**
          * 可落库的普通文本答复
          * @param text AI回复内容

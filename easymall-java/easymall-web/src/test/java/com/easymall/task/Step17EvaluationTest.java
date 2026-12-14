@@ -12,10 +12,12 @@ import com.easymall.entity.po.ProductInfo;
 import com.easymall.entity.po.ProductPropertyValue;
 import com.easymall.entity.po.ProductSku;
 import com.easymall.entity.po.RagQuestion;
+import com.easymall.entity.query.ProductInfoQuery;
 import com.easymall.exception.BusinessException;
 import com.easymall.security.CurrentUser;
 import com.easymall.service.AiConversationService;
 import com.easymall.service.AiExecutionService;
+import com.easymall.service.ProductInfoService;
 import com.easymall.service.ProductSearchService;
 import com.easymall.service.ProductSearchService.Recall;
 import com.easymall.service.ProductSearchService.SearchResult;
@@ -81,6 +83,7 @@ class Step17EvaluationTest {
     @Autowired private AiConversationService conversations;
     @Autowired private AiExecutionService execution;
     @MockitoSpyBean private RagDataTask rag;
+    @MockitoSpyBean private ProductInfoService productInfo;
     @MockitoSpyBean private ProductSearchService productSearch;
     @MockitoSpyBean private MessageHandler4Redis transport;
     @MockitoBean(name = "searchSyncWorker") private BusinessTaskWorker unrelatedSyncWorker;
@@ -278,6 +281,16 @@ class Step17EvaluationTest {
     }
 
     private void addObservers() {
+        var fixtureIds = List.copyOf(products.values());
+        doAnswer(call -> {
+            ProductInfoQuery query = call.getArgument(0);
+            if (query.getProductIdList() == null) {
+                // 向量和关键词索引已按运行隔离。目录 SQL 也限定为本轮样本，再交给真实 Mapper 筛选和分页，
+                // 否则共享测试库里上一次的笔记本会占掉本轮召回名额，并与本次样本的 SKU 事实对不上。
+                query.setProductIdList(fixtureIds);
+            }
+            return call.callRealMethod();
+        }).when(productInfo).findListByParam(any(ProductInfoQuery.class));
         doAnswer(call -> {
             List<Document> input = call.getArgument(0);
             List<Document> visible = call.callRealMethod() instanceof List<?> list

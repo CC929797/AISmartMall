@@ -22,6 +22,14 @@ public interface AiConversationMapper {
     /** 同时限定用户和会话 ID，并锁定匹配的会话行。 */
     AiConversation lockOwned(@Param("owner") String owner, @Param("id") String id);
 
+    /** 只为该用户当前正在执行的那一轮读取导购状态，普通会话列表不需要加载这份 JSON。 */
+    String readShoppingState(@Param("owner") String owner, @Param("id") String id,
+                             @Param("messageId") Integer messageId);
+
+    /** 终态事务持有会话行锁时写入。再次限定归属与活动消息，避免跨会话或迟到回调覆盖状态。 */
+    void saveShoppingState(@Param("owner") String owner, @Param("id") String id,
+                           @Param("messageId") Integer messageId, @Param("state") String state);
+
     /** 在受理事务中记录刚插入的消息 ID，由调用方先确认会话可以接收新请求。 */
     void occupy(@Param("id") String id, @Param("messageId") Integer messageId);
 
