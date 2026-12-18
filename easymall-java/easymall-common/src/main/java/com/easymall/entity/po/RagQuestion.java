@@ -42,6 +42,90 @@ public class RagQuestion implements Serializable {
 	@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
 	private Date createTime;
 
+	/**
+	 * 标题
+	 * 标题和适用条件随每个向量片段保存。生效区间采用左闭右开，空边界表示该方向不设限。
+	 */
+	private String title;
+
+	/**
+	 * 适用条件
+	 */
+	private String applicableConditions;
+
+	/**
+	 * 是否启用 1表示启用，0表示不启用
+	 */
+	private Integer enabled;
+
+	/**
+	 * 开始生效时间
+	 */
+	@JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+	@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+	private Date effectiveFrom;
+
+	/**
+	 * 结束生效时间
+	 */
+	@JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+	@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+	private Date effectiveTo;
+
+	/**
+	 * 更新时间
+	 */
+	@JsonFormat(pattern = "yyyy-MM-dd HH:mm:ss", timezone = "GMT+8")
+	@DateTimeFormat(pattern = "yyyy-MM-dd HH:mm:ss")
+	private Date updateTime;
+
+	public String getTitle() {
+		return title;
+	}
+
+	public void setTitle(String value) {
+		this.title = value;
+	}
+
+	public String getApplicableConditions() {
+		return applicableConditions;
+	}
+
+	public void setApplicableConditions(String value) {
+		this.applicableConditions = value;
+	}
+
+	public Integer getEnabled() {
+		return enabled;
+	}
+
+	public void setEnabled(Integer value) {
+		this.enabled = value;
+	}
+
+	public Date getEffectiveTo() {
+		return effectiveTo;
+	}
+
+	public void setEffectiveTo(Date value) {
+		this.effectiveTo = value;
+	}
+
+	public Date getUpdateTime() {
+		return updateTime;
+	}
+
+	public void setUpdateTime(Date value) {
+		this.updateTime = value;
+	}
+
+	public Date getEffectiveFrom() {
+		return effectiveFrom;
+	}
+
+	public void setEffectiveFrom(Date value) {
+		this.effectiveFrom = value;
+	}
 
 	public void setQuestionId(Integer questionId){
 		this.questionId = questionId;

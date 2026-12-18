@@ -8,6 +8,8 @@ public enum UserIntentEnum {
     /** 聊天消息中的实时 SKU 比较卡，正文为结构化数据。 */
     PRODUCT_COMPARISON("product_comparison", "商品比较"),
     QUERY_ORDER("query_order", "订单查询"),
+    // 已核验的政策正文及来源快照，沿用业务卡片协议，不进入历史知识依据。
+    FAQ("faq", "政策问答"),
     CHAT("chat", "普通聊天");
 
     UserIntentEnum(String key, String desc) {

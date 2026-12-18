@@ -1,6 +1,24 @@
 # 步骤 20 支持连续导购、候选指代与商品比较的页面验收方案
 
-**状态：待人工执行。** 本文列的是预期结果。2026-12-14 已只读核对本机开发库的商品数据和页面实现，没有运行这些页面对话。可同时打开[逐句复制和记录结果的离线清单](20-shopping-page-tests.html)。
+**路线图的 5 项验收演示已通过。** 下方 A～E 组仍是可重复执行的页面测试方案，各行的空框留给每次复测填写。可同时打开[逐句复制和记录结果的离线清单](20-shopping-page-tests.html)。
+
+<a id="step20-results"></a>
+
+## 2026-12-14 验收记录
+
+| 路线图验收项 | 本次验证结果 | 可复核的证据 |
+|---|---|---|
+| 预算、用途与连续追问 | 在同一会话依次找 5000 元以内有货的 Java 笔记本、看第二款、换轻、比较上一批两款。保留预算、库存和 Java 用途，1.25 kg 换算为 1250 g，950 g 入选。比较不覆盖本轮需求 | `shoppingSessionUsesDisplayedSkuPositionsAndRetainsBudgetAndPurpose`，两种模式均通过 |
+| 修改预算生效 | 2.7 米鱼竿降到 20 元后为空，取消长度恢复 3.6 米和 3.9 米。锁定 3.9 米后，19 元查空，19.50 元恢复 | `step20RodLengthCanBeRemovedOrReplacedAfterEmptyResults`，页面 `test20` |
+| 歧义澄清与失效保护 | 两批第二位不同时先澄清，明确批次后按原顺序取 SKU。移除选中的第二条 SKU 后提示已不可用，未用第一条替换 | `step20LatestBatchSelectionKeepsBothListsForComparison`、`step20ClarifiesMissingWeightAndRejectsAnExpiredExactSku`，页面 `test21` 核对跨批引用 |
+| 不推断缺失重量 | 参照款无重量时提示未提供，候选仅有承重时不能通过更轻筛选。比较数据中缺失重量为 `null`，页面显示「未提供」 | 上述笔记本和失效规格用例、Vue 比较表渲染 |
+| 比较事实可追溯 | 测试中将第二款从 4800 元有货改为 5150 元、库存 0，比较返回新值。前端核对两列顺序、同商品不同 SKU 的详情链接、价格、库存、重量、双方规格、缺失值和查询时间 | [后端测试](../../easymall-web/src/test/java/com/easymall/component/ChatResponseBoundaryTest.java)、[比较数据来源](../../easymall-web/src/main/java/com/easymall/component/shopping/ComparisonResult.java)、[前端比较表](D:/java/java24/LLstudy/mall/easymall-front/easymall-front-web/src/views/agent/ProductComparison.vue) |
+
+**执行范围**
+
+- Maven 相关测试共 155 项通过，包含 ChatResponseBoundaryTest 135 项、AiExecutionServiceTest 8 项、AiStageRunnerTest 6 项、ChatInputBoundaryTest 3 项、RagDataTaskTest 3 项。另有 AiConversationMySqlIT 1 项通过，验证隔离库中的状态读写、迟到及失败消息保护、跨会话隔离。两次运行均无失败、错误或跳过。
+- 页面复测依据用户反馈，覆盖 `test20`、`test21` 及 `test22`。后者验证女装清除颜色和尺码后恢复分类，随后「尺码改为L」仍限定女装。详见[多轮检索案例](../AI商品检索流程和案例分析.md)。
+- 用合成比较消息对用户端 ChatItem 和 ProductComparison 做 Vue 服务端渲染检查。用途、重量换算、失效 SKU 和实时改价使用隔离测试样本。本次未重新运行全套真实模型评测，也未逐条重跑 A～E 所有页面操作。
 
 ## 怎么执行
 

@@ -79,6 +79,9 @@ def synthetic_completion(last, stage, context, cases):
     question = context.get('question', '')
     if stage == 'intent':
         intent = 'PRODUCT_SEARCH' if context.get('turn', 0) < len(case.get('turns', [])) - 1 else case.get('intent', 'CHAT')
+        # 步骤 21 将政策问答与普通闲聊分开，旧基线数据集保留其原始意图，便于复算。
+        if case.get('group') in ('faq', 'faq-unknown'):
+            intent = 'FAQ'
         answer = {'intent': intent}
         order = re.search(r'E17[0-9a-f]{7}ORDER[A-Z]+(?:_1)?', question)
         if order:
@@ -91,8 +94,13 @@ def synthetic_completion(last, stage, context, cases):
         return json.dumps([{'productId': item} for item in ids[:4]])
     if case.get('faq'):
         faq = next(row for row in json.loads(FIXTURE.read_text(encoding='utf-8'))['faqs'] if row['key'] == case['faq'])
-        if faq['answer'] in last:
-            return faq['answer']
+        # 只选本轮确实收到的片段，用真实来源编号，不能假定目标排在 F1。
+        for match in re.finditer(r'\{[^{}]*"sourceId"\s*:\s*"F\d+"[^{}]*\}', last):
+            source = json.loads(match.group())
+            if source.get('content') == faq['answer']:
+                return json.dumps(dict(status='OK', answer=source['content'], citations=[source['sourceId']]), ensure_ascii=False)
+    if case.get('group') in ('faq', 'faq-unknown'):
+        return '{"status":"UNCERTAIN"}'
     return '根据当前知识库内容，暂时无法确认。'
 
 
@@ -308,7 +316,7 @@ def run(args, cases):
             'chatModel': config['chat'], 'embeddingModel': config['embedding'], 'vectorIndex': 'easymall-eval17-' + run_id,
             'concurrency': 1, 'database': 'easymall_test', 'vectorDimensions': 1024, 'modelMaxCalls': args.max_calls,
             'modelMaxInputChars': args.max_input_chars, 'modelMaxOutputReserve': args.max_output_reserve,
-            'modelMaxTokensPerChat': args.max_tokens_per_chat, 'retries': 0, 'verifyDisplayedSkuFacts': True}
+            'modelMaxTokensPerChat': args.max_tokens_per_chat, 'retries': 0, 'verifyDisplayedSkuFacts': True, 'faqCitations': True}
     print('Step 17 output:', output, flush=True)
     relay = Relay(config, args, output, cases)
     command = [args.maven, '-B', '-ntp', '-Dfile.encoding=UTF-8', '-pl', 'easymall-web', '-am', '-Dtest=Step17EvaluationTest',

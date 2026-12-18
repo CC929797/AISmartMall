@@ -1,11 +1,16 @@
 package com.easymall.component;
 
+import com.easymall.component.faq.FaqAnswerService;
+import com.easymall.component.faq.FaqRetrievalService;
+import com.easymall.component.faq.FaqSource;
+
 import com.easymall.component.shopping.ShoppingSessionState;
 import com.easymall.component.shopping.RequirementPatch;
 import com.easymall.component.shopping.ShoppingContinuation;
 import com.easymall.component.shopping.RequirementExtractor.ProposedFields;
 import com.easymall.commonent.EsSearchComponent;
-import com.easymall.commonent.RedisComponent;
+import com.easymall.service.PromptVersionService;
+import com.easymall.entity.enums.PromptTypeEnum;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.configuration.ShoppingSearchProperties;
@@ -98,7 +103,13 @@ class ChatResponseBoundaryTest {
         ReflectionTestUtils.setField(component, null, conversations, AiConversationService.class);
         ReflectionTestUtils.setField(component, "limits", limits);
         ReflectionTestUtils.setField(component, "chatClient", client);
-        ReflectionTestUtils.setField(component, "redisComponent", mock(RedisComponent.class));
+        // 单测固定使用内置模板，避免共享 Redis 或管理员切换版本改变用例输入。
+        var versions = mock(PromptVersionService.class);
+        when(versions.current(any())).thenAnswer(invocation -> {
+            PromptTypeEnum type = invocation.getArgument(0);
+            return new PromptVersionService.Snapshot(type.getPrompt(),0,"test",null);
+        });
+        ReflectionTestUtils.setField(component, "promptVersionService", versions);
         ReflectionTestUtils.setField(component, "historyContext", new AiHistoryContext(messages, products, orders, 2048));
         ReflectionTestUtils.setField(component, "vectorStore", vectors);
         ReflectionTestUtils.setField(component, "ragDataTask", rag);
@@ -119,6 +130,84 @@ class ChatResponseBoundaryTest {
         message.setConversationId("3a01f379-f981-4abb-a17f-4fcd91593ffc");
         message.setUserMessage("synthetic");
         message.setExecutionDeadlineAt(Date.from(Instant.now().plusSeconds(30)));
+    }
+
+    /** 通过完整聊天入口检查，不能让未核对的模型文字先通过流式事件泄漏给页面。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"有效", "伪造编号", "篡改期限", "空召回", "失效", "异常格式", "冲突", "动态订单"})
+    void faqAnswersRequireCurrentUnmodifiedEvidence(String scenario) {
+        var retrieval = mock(FaqRetrievalService.class);
+        ReflectionTestUtils.setField(component, "faqAnswerService", new FaqAnswerService(retrieval));
+        var source = new FaqSource("F1", 8, 2, 0, "退货", "退货期限？", "签收后七天", "未拆封", "2026-12-14T08:00");
+        var other = new FaqSource("F2", 9, 1, 0, "退货", "退货期限？", "签收后三天", "未拆封", "2026-12-14T08:00");
+        var sources = switch (scenario) {
+            case "空召回" -> List.<FaqSource>of();
+            case "冲突" -> List.of(source, other);
+            default -> List.of(source);
+        };
+        when(retrieval.sources(anyList())).thenReturn(sources).thenReturn("失效".equals(scenario) ? List.of() : sources);
+        String json = "{\"status\":\"OK\",\"answer\":\"签收后七天\",\"citations\":[\"F1\"]}";
+        String response = switch (scenario) {
+            case "伪造编号" -> json.replace("F1", "F9");
+            case "篡改期限" -> json.replace("七天", "三十天");
+            case "异常格式" -> json + " 已经退款";
+            default -> json;
+        };
+        when(call.content()).thenReturn("{\"intent\":\"FAQ\"}", response);
+        message.setUserMessage("动态订单".equals(scenario) ? "我的快递到哪了" : "未拆封配件收到了，退货期限是多久？");
+        var chunks = new ArrayList<String>();
+        var answer = component.answer(message, execution, chunks::add).block();
+        assertThat(chunks).isEmpty();
+        verify(request, never()).stream();
+        if ("有效".equals(scenario)) {
+            assertThat(answer.bizType()).isEqualTo("faq");
+            assertThat(answer.text()).contains("签收后七天", "\"questionId\":8", "\"sourceId\":\"F1\"", "未拆封");
+        } else if ("动态订单".equals(scenario)) {
+            verifyNoInteractions(retrieval, vectors);
+            assertThat(answer.text()).contains("我的订单");
+        } else {
+            assertThat(answer.bizType()).isEqualTo("chat");
+            assertThat(answer.text()).contains("无法确认", "尚未提交").doesNotContain("签收后", "已经退款");
+            if (sources.size() != 1) verify(call, times(1)).content();
+        }
+    }
+
+    /**
+     * 按页面 B01、B04 的原话走完整问答入口。把配件故意排在第一位，防止用“只取第一条”
+     * 绕过冲突。K2 使用相似问法，验证更接近用户原话的 K 不能挤掉同范围的矛盾政策。
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"B01改为三天", "B04同时启用", "B04停用冲突条目", "B02停用目标"})
+    void returnPoliciesAreScopedBeforeGeneration(String scenario) {
+        var retrieval = mock(FaqRetrievalService.class);
+        ReflectionTestUtils.setField(component, "faqAnswerService", new FaqAnswerService(retrieval));
+        String question = "青栖Q21样品盒未拆封，签收后几天内能退货？";
+        String body = "青栖Q21样品盒未拆封时，签收后三天内可以申请退货。";
+        var accessory = new FaqSource("F1", 11, 2, 0, "未拆封配件支持几天退货？", "未拆封配件支持几天退货？",
+                "未拆封配件自签收起七天内可申请退货。已拆封配件需联系客服核实。", "", "2026-12-16");
+        var box = new FaqSource("F2", 9, 4, 0, "青栖Q21样品盒退货说明", question, body,
+                "仅限青栖Q21样品盒，包装未拆封", "2026-12-16");
+        var conflict = new FaqSource("F3", 14, 1, 0, box.title(), "青栖Q21样品盒没开封，退货期限有多久？",
+                body.replace("三天", "三十天"), box.applicableConditions(), "2026-12-16");
+        var sources = switch (scenario) {
+            case "B04同时启用" -> List.of(accessory, box, conflict);
+            case "B02停用目标" -> List.of(accessory);
+            default -> List.of(accessory, box);
+        };
+        when(retrieval.sources(anyList())).thenReturn(sources);
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"FAQ\"}",
+                "{\"status\":\"OK\",\"answer\":\"" + body + "\",\"citations\":[\"F1\"]}");
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        if (sources.size() != 2) {
+            // 不同的拒答原因必须可区分，且只允许调用一次意图模型，不进入答案生成。
+            assertThat(answer.text()).isEqualTo(sources.size() == 3 ? FaqAnswerService.CONFLICT : FaqAnswerService.UNKNOWN);
+            verify(call, times(1)).content();
+            return;
+        }
+        assertThat(answer.bizType()).isEqualTo("faq");
+        assertThat(answer.text()).contains(body, "\"questionId\":9", "\"version\":4").doesNotContain("配件");
+        verify(retrieval, times(2)).sources(anyList());
     }
 
     @AfterEach

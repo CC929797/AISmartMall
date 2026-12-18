@@ -248,6 +248,8 @@ public class AiExecutionService {
             Map<String, Object> payload = Map.of("text", Objects.toString(text, ""));
             if (status == AgentMessageStatusEnum.COMPLETE
                     && ("product_search".equals(bizType) || "query_order".equals(bizType)
+                    // FAQ 来源与正文作为一个已核验的快照，实时推送和历史读取复用相同结构。
+                    || UserIntentEnum.FAQ.getKey().equals(bizType)
                     || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {

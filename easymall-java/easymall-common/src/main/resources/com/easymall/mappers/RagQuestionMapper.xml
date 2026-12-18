@@ -15,13 +15,30 @@
 		<result column="answer" property="answer"  />
 		<!--创建时间-->
 		<result column="create_time" property="createTime"  />
+		<result column="title" property="title"/>
+		<result column="applicable_conditions" property="applicableConditions"/>
+		<result column="enabled" property="enabled"/>
+		<result column="effective_from" property="effectiveFrom"/>
+		<result column="effective_to" property="effectiveTo"/>
+		<result column="update_time" property="updateTime"/>
 	</resultMap>
 
+	<!-- 联查结果带有同步版本，单独映射到只读 DTO，不影响后台知识编辑使用的 RagQuestion。 -->
+	<resultMap id="publishedFaq" type="com.easymall.entity.dto.PublishedFaqDTO">
+		<constructor>
+			<arg column="question_id" javaType="_int"/>
+			<arg column="title" javaType="string"/>
+			<arg column="question" javaType="string"/>
+			<arg column="answer" javaType="string"/>
+			<arg column="applicable_conditions" javaType="string"/>
+			<arg column="update_time" javaType="java.time.LocalDateTime"/>
+			<arg column="published_version" javaType="_long"/>
+		</constructor>
+	</resultMap>
 
 	<!-- 通用查询结果列-->
 	<sql id="base_column_list">
-		 r.question_id,r.question,r.similar_question,r.answer,r.create_time
-		 
+		 r.question_id,r.question,r.similar_question,r.answer,r.create_time,r.title,r.applicable_conditions,r.enabled,r.effective_from,r.effective_to,r.update_time
 	</sql>
 
 	<sql id="base_condition_filed">
@@ -88,6 +105,7 @@
 		</selectKey>
 		 INSERT INTO rag_question
 		 <trim prefix="(" suffix=")" suffixOverrides="," >
+			title, applicable_conditions, enabled, effective_from, effective_to, update_time,
 			<if test="bean.question != null">
 				 question,
 			</if>
@@ -102,6 +120,7 @@
 			</if>
 		 </trim>
 		 <trim prefix="values (" suffix=")" suffixOverrides="," >
+			#{bean.title}, #{bean.applicableConditions}, COALESCE(#{bean.enabled},1), #{bean.effectiveFrom}, #{bean.effectiveTo}, CURRENT_TIMESTAMP,
 			<if test="bean.question!=null">
 				 #{bean.question},
 			</if>
@@ -242,6 +261,12 @@
 	<update id="updateByQuestionId" parameterType="com.easymall.entity.po.RagQuestion">
 		 UPDATE rag_question
  		 <set> 
+			<!-- 完整编辑时允许清空旧有效期，不能用非空判断跳过用户主动移除的限制。 -->
+			<if test="bean.updateTime != null">
+				title=#{bean.title}, applicable_conditions=#{bean.applicableConditions},
+				enabled=COALESCE(#{bean.enabled},enabled), update_time=CURRENT_TIMESTAMP,
+				effective_from=#{bean.effectiveFrom}, effective_to=#{bean.effectiveTo},
+			</if>
 			<if test="bean.question != null">
 				 question = #{bean.question},
 			</if>
@@ -266,6 +291,31 @@
 	<!-- 根据PrimaryKey获取对象-->
 	<select id="selectByQuestionId" resultMap="base_result_map" >
 		select <include refid="base_column_list" /> from rag_question r where question_id=#{questionId}
+	</select>
+
+	<!-- 生成回答前后都会回查，避免同一 SqlSession 复用上次的结果，遗漏刚发生的停用或过期。 -->
+	<select id="selectPublishedByIds" resultMap="publishedFaq" useCache="false" flushCache="true">
+		SELECT q.question_id, COALESCE(NULLIF(q.title, ''), q.question) AS title,
+		       q.question, q.answer, COALESCE(q.applicable_conditions, '') AS applicable_conditions,
+		       q.update_time, s.published_version
+		FROM rag_question q
+		JOIN search_sync_state s ON s.task_type = 'FAQ_VECTOR'
+		    AND s.biz_key = CAST(q.question_id AS CHAR)
+		WHERE
+		<choose>
+			<when test="ids != null and !ids.isEmpty()">
+				q.question_id IN
+				<foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+			</when>
+			<!-- 空集合不能生成 IN ()，也不能省略范围条件后查出所有政策。 -->
+			<otherwise>1 = 0</otherwise>
+		</choose>
+		<!-- 以数据库时间为准，包含生效时刻，不包含结束时刻。未填写的时间边界不设限。 -->
+		AND q.enabled = 1 AND q.update_time IS NOT NULL AND q.update_time &lt;= NOW()
+		AND (q.effective_from IS NULL OR q.effective_from &lt;= NOW())
+		AND (q.effective_to IS NULL OR q.effective_to &gt; NOW())
+		<!-- 编辑已提交但索引尚未追上时，不能把新正文对应到旧的向量片段。 -->
+		AND s.requested_version = s.published_version AND s.published_version &gt; 0
 	</select>
 
 </mapper>

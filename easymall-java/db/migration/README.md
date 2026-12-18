@@ -6,6 +6,10 @@
 
 步骤11A新增 `V20261107_01__business_task.sql`，创建任务表、事件唯一键、到期/租约索引及状态约束，要求 MySQL 8.0.16+ / InnoDB。本轮仅在隔离 `127.0.0.1:13306/easymall_test` 的 MySQL 8.4.9 验证；未修改开发库。启用真实业务投递前，应先在目标库检查同名表不存在，再执行此单条 CREATE TABLE 并核对索引/约束。DDL 会隐式提交，不能通过业务事务回滚；应用回退时关闭新投递/Worker并保留任务表和数据，不自动删表。已有同名表时停止执行并人工核对，禁止通过清表后重建规避差异。详见[11A验证记录](../../docs/verification/11a-reliable-task.md)。
 
+步骤 21 新增 [FAQ 与提示词版本迁移](V20261214_01__faq_prompt_versions.sql)。请先备份并执行一次 SQL，再启动管理端导入 V0，最后升级 Web、前端和补同步 FAQ。[升级与验收记录](../../docs/verification/21-faq-prompt.md)
+
+若已执行不含提示词表注释的旧版步骤 21 脚本，核对表结构后仅执行[补充中文注释](V20261214_02__faq_prompt_comments.sql)。首次安装只需执行新版 V20261214_01。
+
 ## 使用顺序
 
 步骤08新增 `V20261107_02__order_request.sql`，仅新增购买请求幂等表 `order_request`，不修改现有订单、明细、SKU字段。主键为 `(user_id, request_id)`，支付业务号另有唯一约束；要求MySQL 8.0.16+。需要先具备11A的 `business_task` 表，再部署并使用新下单接口；新增 `requestId` 为必填项，前后端应一起升级。本轮只在隔离测试库执行，日常开发库需打开SQL文件整段执行一次，不会随应用启动自动迁移。已有同名表时先核对结构，不通过删表重建处理。SQL全文、部署顺序和测试见[步骤08记录](../../docs/verification/08-checkout-idempotency.md)。

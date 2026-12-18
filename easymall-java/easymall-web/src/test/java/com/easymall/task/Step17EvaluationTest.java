@@ -80,6 +80,7 @@ class Step17EvaluationTest {
     @Autowired private JdbcTemplate jdbc;
     @Autowired private VectorStore vectors;
     @Autowired private ChatComponent chat;
+    @Autowired private com.easymall.service.PromptVersionService promptVersions;
     @Autowired private AiConversationService conversations;
     @Autowired private AiExecutionService execution;
     @MockitoSpyBean private RagDataTask rag;
@@ -144,10 +145,15 @@ class Step17EvaluationTest {
         JsonNode fixture = JSON.readTree(EVALS.resolve("fixtures/catalog-v1.json").toFile());
         seed(fixture);
         var prompts = new LinkedHashMap<String, String>();
+        var versions = new LinkedHashMap<String, Object>();
         for (PromptTypeEnum type : List.of(PromptTypeEnum.GLOBAL, PromptTypeEnum.USER_INTENT,
-                PromptTypeEnum.PRODUCT_SEARCH, PromptTypeEnum.CHAT)) {
-            prompts.put(type.name(), ReflectionTestUtils.invokeMethod(chat, "getPromptTemplate", type));
+                PromptTypeEnum.PRODUCT_SEARCH, PromptTypeEnum.CHAT, PromptTypeEnum.FAQ)) {
+            // 用同一次读取记录模板正文、版本、内容摘要和发布前的冒烟编号，便于定位回归。
+            var snapshot = promptVersions.current(type);
+            prompts.put(type.name(), snapshot.content());
+            versions.put(type.name(), snapshot);
         }
+        Files.writeString(OUTPUT.resolve("prompt-versions.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(versions));
         Files.writeString(OUTPUT.resolve("prompt-templates.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(prompts));
         Files.writeString(OUTPUT.resolve("fixture-ids.json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(
                 Map.of("fixtureVersion", fixture.path("fixtureVersion").asText(), "vectorIndex", INDEX,
@@ -248,7 +254,7 @@ class Step17EvaluationTest {
                     id, faq.getQuestion(), faq.getSimilarQuestion(), faq.getAnswer());
             faqs.put(item.path("key").asText(), id);
             version("FAQ_VECTOR", String.valueOf(id), 1, 1);
-            docs.add(RagDocumentAssembler.faq(faq, String.valueOf(id), 1));
+            docs.addAll(RagDocumentAssembler.faq(faq, String.valueOf(id), 1));
         }
         for (JsonNode item : fixture.path("orders")) {
             String key = item.path("key").asText();
@@ -439,6 +445,7 @@ class Step17EvaluationTest {
             row.put("productId", doc.getMetadata().get("productId"));
             row.put("skuHash", doc.getMetadata().get("skuHash"));
             row.put("questionId", doc.getMetadata().get("questionId"));
+            row.put("chunkIndex", doc.getMetadata().getOrDefault("chunkIndex", 0));
             row.put("version", doc.getMetadata().get("syncVersion"));
             row.put("score", doc.getScore());
             return (Map<String, Object>) row;

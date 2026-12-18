@@ -64,16 +64,10 @@ final class RagDocumentAssembler {
     }
 
     /**
-     * 构造 FAQ 文档。
-     * FAQ 同步调用 RagDocumentAssembler.faq(...)，把问题、相似问法和答案拼成 1 条文档。
-     * */
-    static Document faq(RagQuestion question, String questionId, long version) {
-        String similar = question.getSimilarQuestion();
-        String text = question.getQuestion()
-                + (similar == null || similar.isBlank() ? "" : "\n相似问题：" + similar)
-                + "\n答案：" + question.getAnswer();
-        return new Document("faq:" + questionId + ":" + version, text,
-                Map.of(DATA_TYPE, RagDataTypeEnum.FAQ.getType(), QUESTION_ID, questionId, SYNC_VERSION, version));
+     * 同步任务和评测共用完整片段列表。只有短问答才是一条文档，长文不能只取第一段。
+     */
+    static List<Document> faq(RagQuestion question, String questionId, long version) {
+        return FaqDocumentChunker.documents(question, questionId, version);
     }
 
     /**

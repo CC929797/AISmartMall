@@ -145,6 +145,21 @@ def evaluate(output, dataset_path, fixture_path):
                 answers = parse_json(reply)
                 cards = [card for card in answers if isinstance(card, dict)] if isinstance(answers, list) else []
                 expected_intent = case['intent']
+                if meta.get('faqCitations') and case['group'] in ('faq', 'faq-unknown'):
+                    expected_intent = 'FAQ'
+                    if case.get('faq'):
+                        # 标题与问题里也可能包含答案关键词，只对用户实际看到的正文打分。
+                        card = cards[0] if len(cards) == 1 else {}
+                        sources = card.get('sources') or []
+                        reply = card.get('answer') or ''
+                        visible = {(str(doc['questionId']), doc['version'], doc.get('chunkIndex', 0))
+                                   for batch in turn.get('retrieval', []) for doc in batch['visible'] if doc.get('questionId')}
+                        check('citations', turn.get('bizType') == 'faq' and bool(sources)
+                              and all((str(s.get('questionId')), s.get('version'), s.get('chunkIndex')) in visible
+                                      and faq_keys.get(str(s.get('questionId'))) == case['faq'] for s in sources)
+                              and reply == '\n'.join(s.get('content', '') for s in sources), '引用与本轮可见 FAQ 或正文不符')
+                    else:
+                        check('noInventedSources', not cards and turn.get('bizType') == 'chat', '未知政策不应返回来源卡片')
                 intent = next((parse_json(entry.get('output')) for entry in trace if entry['stage'] == 'intent'), None)
                 actual_intent = str(intent.get('intent') or '').upper() if isinstance(intent, dict) else None
                 intent_attempted = any(entry.get('stage') == 'intent' for entry in trace) or any(

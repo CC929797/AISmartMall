@@ -89,8 +89,11 @@ public class RagDataTask {
      */
     public void syncQuestion(TaskExecution task) {
         searchSyncService.synchronize(task, () -> {
+            // 查询问题信息
             RagQuestion question = ragQuestionMapper.selectByQuestionId(Integer.valueOf(task.bizKey()));
-            List<Document> documents = question == null ? List.of() : List.of(RagDocumentAssembler.faq(question, task.bizKey(), task.bizVersion()));
+            // 停用按删除投影处理。未来生效的条款先写入，读取端每次按当前时间核验。
+            List<Document> documents = question == null || Integer.valueOf(0).equals(question.getEnabled())
+                    ? List.of() : RagDocumentAssembler.faq(question, task.bizKey(), task.bizVersion());
             // 写入向量数据库
             writeProjection(task, RagDataTypeEnum.FAQ, documents);
         });

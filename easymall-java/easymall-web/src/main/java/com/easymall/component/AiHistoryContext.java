@@ -104,6 +104,8 @@ public class AiHistoryContext {
                 case PRODUCT_SEARCH -> references(round.ids(), visibleProducts, "可引用商品ID");
                 // 比较卡保存上一次展示时的事实，仅向模型说明已完成比较。后续由实际 SKU 引用刷新数据。
                 case PRODUCT_COMPARISON -> "已在会话里展示两款商品的规格比较。";
+                // 历史页面保留来源快照，模型只知道曾回答过，避免政策更新后重复沿用旧原文。
+                case FAQ -> "已回答过商城规则问题，再次咨询时请重新查询当前政策。";
                 case QUERY_ORDER -> references(round.ids(), ownedOrders, "可引用订单ID");
                 default -> round.answer();
             };
@@ -193,6 +195,8 @@ public class AiHistoryContext {
                 type = UserIntentEnum.PRODUCT_SEARCH;
             } else if (UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.PRODUCT_COMPARISON;
+            } else if (UserIntentEnum.FAQ.getKey().equals(message.getBizType())) {
+                type = UserIntentEnum.FAQ;
             } else if (UserIntentEnum.QUERY_ORDER.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.QUERY_ORDER;
             }

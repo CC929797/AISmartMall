@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easymall.mappers.PromptVersionMapper">
+    <!-- 通过构造方法封装只读记录，明确列顺序和类型，无需依赖全局驼峰转换。 -->
+    <resultMap id="currentVersion" type="com.easymall.mappers.PromptVersionMapper$CurrentVersion">
+        <constructor>
+            <arg column="version_no" javaType="_long"/>
+            <arg column="content_hash" javaType="string"/>
+            <arg column="evaluation_id" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 逐列绑定历史记录的构造参数。未发布时发布人和时间为 NULL，也要保留这条草稿。 -->
+    <resultMap id="versionHistory" type="com.easymall.entity.vo.PromptVersionHistoryVO">
+        <constructor>
+            <arg column="version_no" javaType="_long"/>
+            <arg column="content" javaType="string"/>
+            <arg column="change_note" javaType="string"/>
+            <arg column="created_by" javaType="string"/>
+            <arg column="created_at" javaType="java.time.LocalDateTime"/>
+            <arg column="published_at" javaType="java.time.LocalDateTime"/>
+            <arg column="published_by" javaType="string"/>
+            <arg column="evaluation_id" javaType="string"/>
+            <arg column="smoke_result" javaType="string"/>
+            <arg column="status" javaType="string"/>
+        </constructor>
+    </resultMap>
+
+    <!-- 一次联查锁定要读取的版本、正文摘要及评测编号。普通聊天不对指针加行锁。 -->
+    <select id="selectCurrent" resultMap="currentVersion">
+        SELECT c.version_no, v.content_hash, v.evaluation_id
+        FROM ai_prompt_current c
+        JOIN ai_prompt_version v ON v.prompt_type = c.prompt_type AND v.version_no = c.version_no
+        WHERE c.prompt_type = #{key}
+    </select>
+
+    <select id="selectContent" resultType="string">
+        SELECT content FROM ai_prompt_version
+        WHERE prompt_type = #{key} AND version_no = #{version}
+    </select>
+
+    <!-- 回退后，较新的版本可能已经是历史版本。生效版本始终以指针表为准。 -->
+    <select id="selectHistory" resultMap="versionHistory">
+        SELECT v.version_no, v.content, v.change_note, v.created_by, v.created_at,
+               v.published_at, v.published_by, v.evaluation_id, v.smoke_result,
+               CASE WHEN c.version_no = v.version_no THEN '当前'
+                    WHEN v.published_at IS NULL THEN '草稿' ELSE '历史' END AS status
+        FROM ai_prompt_version v JOIN ai_prompt_current c ON v.prompt_type = c.prompt_type
+        WHERE v.prompt_type = #{key}
+        ORDER BY v.version_no DESC
+    </select>
+
+    <!-- 重复初始化时不覆盖生效版本，确保后续 FOR UPDATE 有一条可锁定的记录。 -->
+    <insert id="ensureCurrent">
+        INSERT INTO ai_prompt_current (prompt_type) VALUES (#{key})
+        ON DUPLICATE KEY UPDATE prompt_type = prompt_type
+    </insert>
+
+    <!-- 强制执行锁定读，避免同一会话内命中 MyBatis 缓存而跳过数据库行锁。 -->
+    <select id="selectCurrentForUpdate" resultType="long" useCache="false" flushCache="true">
+        SELECT version_no FROM ai_prompt_current WHERE prompt_type = #{key} FOR UPDATE
+    </select>
+
+    <select id="existsBaseline" resultType="boolean">
+        SELECT EXISTS (
+            SELECT 1 FROM ai_prompt_version WHERE prompt_type = #{key} AND version_no = 0
+        )
+    </select>
+
+    <select id="selectMaxVersion" resultType="long">
+        SELECT MAX(version_no) FROM ai_prompt_version WHERE prompt_type = #{key}
+    </select>
+
+    <insert id="insertVersion">
+        INSERT INTO ai_prompt_version (prompt_type, version_no, content, content_hash, change_note, created_by)
+        VALUES (#{key}, #{version}, #{content}, #{hash}, #{note}, #{actor})
+    </insert>
+
+    <!-- 首次检查生成编号，重复检查只更新结果和检查人，避免历史发布记录失去关联。 -->
+    <update id="saveSmokeResult">
+        UPDATE ai_prompt_version
+        SET evaluation_id = COALESCE(evaluation_id, #{evaluationId}),
+            smoke_result = #{result}, tested_by = #{actor}, tested_at = NOW()
+        WHERE prompt_type = #{key} AND version_no = #{version} AND content_hash = #{hash}
+    </update>
+
+    <select id="selectEvaluationId" resultType="string">
+        SELECT evaluation_id FROM ai_prompt_version
+        WHERE prompt_type = #{key} AND version_no = #{version}
+    </select>
+
+    <!-- 发布时再次对数据库正文计算摘要，确保最终生效的内容与通过检查的内容一致。 -->
+    <update id="markPublished">
+        UPDATE ai_prompt_version
+        SET published_at = NOW(), published_by = #{actor}
+        WHERE prompt_type = #{key} AND version_no = #{version}
+          AND evaluation_id IS NOT NULL AND SHA2(content, 256) = content_hash
+    </update>
+
+    <!-- 操作人来自已认证的后台账号，评测编号只从目标版本读取。 -->
+    <insert id="insertRelease">
+        INSERT INTO ai_prompt_release (prompt_type, from_version, to_version, evaluation_id, operator_name)
+        SELECT prompt_type, #{previous}, version_no, evaluation_id, #{actor}
+        FROM ai_prompt_version WHERE prompt_type = #{key} AND version_no = #{version}
+    </insert>
+
+    <update id="updateCurrent">
+        UPDATE ai_prompt_current SET version_no = #{version} WHERE prompt_type = #{key}
+    </update>
+</mapper>
