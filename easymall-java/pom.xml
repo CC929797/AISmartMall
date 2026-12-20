@@ -30,6 +30,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.test.skip>false</maven.test.skip>
         <spring.ai.version>1.1.2</spring.ai.version>
+        <!-- 步骤 22 使用此版本的请求级上下文 API。升级时须重跑 Streamable HTTP 并发隔离实验。 -->
+        <mcp.sdk.version>0.17.0</mcp.sdk.version>
         <springboot.version>3.5.4</springboot.version>
         <mybatis-spring.version>3.0.5</mybatis-spring.version>
         <mysql.version>8.3.0</mysql.version>
@@ -49,6 +51,34 @@
 
     <dependencyManagement>
         <dependencies>
+            <!-- 在父工程统一管理当前实际使用的 SDK 组件，避免以后 Web 客户端和 MCP 服务端
+                 分别从不同 starter 引入不兼容的传输、核心或 JSON 实现。这里只锁版本，不给其他模块引入依赖。 -->
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp</artifactId>
+                <version>${mcp.sdk.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-core</artifactId>
+                <version>${mcp.sdk.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-spring-webflux</artifactId>
+                <version>${mcp.sdk.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-json</artifactId>
+                <version>${mcp.sdk.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.modelcontextprotocol.sdk</groupId>
+                <artifactId>mcp-json-jackson2</artifactId>
+                <version>${mcp.sdk.version}</version>
+            </dependency>
+
             <dependency>
                 <groupId>org.springframework.ai</groupId>
                 <artifactId>spring-ai-bom</artifactId>
