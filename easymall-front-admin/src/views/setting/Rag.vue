@@ -21,6 +21,10 @@
         <template #slotSimilarQuestion="{ row }">
           <div v-for="(item,index) in row.similarQuestion">{{index+1}}、{{item}}</div>
         </template>
+        <!-- 启用状态和有效时间独立展示，已启用的未来政策尚未生效。 -->
+        <template #slotEnabled="{ row }">
+          <el-tag :type="row.enabled === 1 ? 'success' : 'info'">{{ row.enabled === 1 ? '启用' : '停用' }}</el-tag>
+        </template>
         <template #slotOperation="{ index, row }">
           <a href="javascript:void(0)" class="a-link" @click="showEdit(row)">修改</a>
           <el-divider direction="vertical" />
@@ -46,6 +50,9 @@ import { useRouter } from 'vue-router'
 const { proxy } = getCurrentInstance()
 
 const columns = [
+  { label: '来源标题', prop: 'title', width: 160 },
+  { label: '状态', prop: 'enabled', scopedSlots: 'slotEnabled', width: 85 },
+  { label: '更新时间', prop: 'updateTime', width: 172 },
   {
     label: '问题',
     prop: 'question',
@@ -87,7 +94,13 @@ const loadDataList = async () => {
   }
   result.data.list.map((item) => {
     if (item.similarQuestion) {
-      item.similarQuestion = JSON.parse(item.similarQuestion)
+      // 早期数据允许普通文本，兼容它和新版 JSON 数组。
+      try {
+        const parsed = JSON.parse(item.similarQuestion)
+        item.similarQuestion = Array.isArray(parsed) ? parsed : [item.similarQuestion]
+      } catch {
+        item.similarQuestion = [item.similarQuestion]
+      }
     }
     return item
   })

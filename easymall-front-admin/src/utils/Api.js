@@ -43,7 +43,10 @@ const Api = {
     loadPromptList: "/setting/loadPromptList",//获取提示词列表
     getPromptDetail: "/setting/getPromptDetail",//获取提示词详情
     savePrompt: "/setting/savePrompt",//保存提示词
-    cleanPromptCache: "/setting/cleanPromptCache",//清空提示词
+    // 保存草稿、检查和发布分离，回退复用同一个版本切换接口。
+    promptVersions: "/setting/promptVersions",
+    smokePrompt: "/setting/smokePrompt",
+    publishPrompt: "/setting/publishPrompt",
     //RAG
     loadRagQuestion: "/rag/loadRagQuestion",//分页查询
     saveRagQuestion: "/rag/saveRagQuestion",//保存rag

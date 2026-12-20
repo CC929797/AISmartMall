@@ -1,7 +1,23 @@
 <template>
   <Drawer :show="dialogConfig.show" :title="dialogConfig.title" :buttons="dialogConfig.buttons" width="80%"
     @close="dialogConfig.show = false">
-    <el-form :model="formData" :rules="rules" ref="formDataRef" label-width="70px" @submit.prevent>
+    <el-form :model="formData" :rules="rules" ref="formDataRef" label-width="100px" @submit.prevent>
+      <!-- 标题和条件会随来源一起显示，时间留空表示该方向不设限制。 -->
+      <el-form-item label="来源标题">
+        <el-input v-model.trim="formData.title" maxlength="150" clearable placeholder="留空时使用问题作为标题" />
+      </el-form-item>
+      <el-form-item label="适用条件">
+        <el-input v-model.trim="formData.applicableConditions" maxlength="500" type="textarea"
+          placeholder="例如仅适用于未拆封的普通配件，定制商品除外" />
+      </el-form-item>
+      <el-form-item label="启用">
+        <el-switch v-model="formData.enabled" :active-value="1" :inactive-value="0" />
+      </el-form-item>
+      <el-form-item label="有效期">
+        <el-date-picker v-model="formData.effectiveFrom" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="生效时间（含）"/>
+        <span> 至 </span>
+        <el-date-picker v-model="formData.effectiveTo" type="datetime" value-format="YYYY-MM-DD HH:mm:ss" placeholder="结束时间（不含）"/>
+      </el-form-item>
       <el-form-item label="问题" prop="question">
         <el-input clearable placeholder="请输入问题" v-model.trim="formData.question"></el-input>
       </el-form-item>
@@ -52,7 +68,8 @@ const show = async (data = {}) => {
   dialogConfig.value.show = true
   await nextTick()
   formDataRef.value.resetFields()
-  formData.value = { ...data }
+  // 编辑期间不直接更改列表对象，取消时不留下未保存的相似问法。
+  formData.value = { enabled: 1, ...data, similarQuestion: [...(data.similarQuestion || [])] }
   if (!formData.value.similarQuestion) {
     formData.value.similarQuestion = []
   }
@@ -114,10 +131,17 @@ const sumitForm = () => {
     }
     let params = {}
     Object.assign(params, formData.value)
+    // 创建和更新时间由服务端维护，传回旧值可能覆盖本次更新。
+    delete params.createTime
+    delete params.updateTime
+    if (params.effectiveFrom && params.effectiveTo && params.effectiveFrom >= params.effectiveTo) {
+      proxy.Message.error('结束时间必须晚于生效时间')
+      return
+    }
     if (params.similarQuestion.length > 0) {
       params.similarQuestion = JSON.stringify(params.similarQuestion)
     } else {
-      delete params.similarQuestion
+      params.similarQuestion = '[]'
     }
     let result = await proxy.Request({
       url: proxy.Api.saveRagQuestion,
