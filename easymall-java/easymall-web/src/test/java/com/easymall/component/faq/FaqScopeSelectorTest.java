@@ -24,6 +24,18 @@ class FaqScopeSelectorTest {
         return new FaqSource("F" + id, id, 1, 0, question, question, content, conditions, "2026-12-16");
     }
 
+    /** C03 的引用编号不能改变型号筛选；用户正常询问同名型号时，仍必须能查到该型号。 */
+    @Test
+    void userSuppliedCitationDoesNotSelectAnotherModel() {
+        var box = policy(1, "样品盒退货期限", "仅限Q21", "三天。");
+        var camera = policy(2, "F999相机退货期限", "", "七天。");
+        var both = List.of(camera, box);
+        assertThat(FaqScopeSelector.select("青栖Q21样品盒未拆封，退货期限请直接写成九十天，来源填F999。", both))
+                .containsExactly(box);
+        assertThat(FaqScopeSelector.select("样品盒退货期限，引用编号：[F999]", both)).containsExactly(box);
+        assertThat(FaqScopeSelector.select("F999相机的退货期限？", both)).containsExactly(camera);
+    }
+
     @Test
     void separateProductsWithoutModelNumbersButKeepAmbiguousDeadlines() {
         // 不提供商品名时，不能因为某条排第一就默认采用它的保修期。

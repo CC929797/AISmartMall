@@ -13,6 +13,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -21,6 +22,125 @@ import static org.mockito.Mockito.*;
 
 /** 使用可暂停的合成阶段验证线程池队列、取消传播以及并发名额归还。 */
 class AiStageRunnerTest {
+    /**
+     * 模拟第一次检索建立连接后一直没有响应。只有一个工作线程，第二次能返回说明首个任务已被中断并释放线程。
+     * 两次都需要向会话服务确认消息仍然有效，超时任务迟到的返回值不能覆盖新结果。
+     */
+    @Test
+    void stalledReadIsInterruptedAndRetriedInTheSameStage() {
+        var conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        var limits = new AiExecutionProperties();
+        limits.setWorkers(1);
+        limits.setRetrievalTimeoutSeconds(3);
+        var calls = new AtomicInteger();
+        var interrupted = new AtomicBoolean();
+        var message = message(1);
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = new AiTaskRegistry(limits).prepare("owner");
+            var result = stages.modelRead(message, execution, AiStageRunner.Phase.RETRIEVAL, () -> {
+                if (calls.incrementAndGet() == 1) {
+                    waitFor(new CountDownLatch(1));
+                    interrupted.set(Thread.currentThread().isInterrupted());
+                    return "首次请求的迟到结果";
+                }
+                return "第二次检索结果";
+            }).block(Duration.ofSeconds(5));
+            assertThat(result).isEqualTo("第二次检索结果");
+            assertThat(interrupted).isTrue();
+            assertThat(calls).hasValue(2);
+            verify(conversations, times(2)).isExecutionActive(message);
+        }
+    }
+
+    /**
+     * 两次建流都没有正文。第一次等待到预算的三分之二后取消，第二次也必须在原来的总截止时间到达时取消。
+     * 若每次补试都重新分配一整个阶段，下面的阻塞上限会先到，断言的错误码便不再是 EXECUTION_TIMEOUT。
+     */
+    @Test
+    void secondAttemptCannotExtendTheMessageDeadline() {
+        var conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        var limits = new AiExecutionProperties();
+        var calls = new AtomicInteger();
+        var cancellations = new AtomicInteger();
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = new AiTaskRegistry(limits).prepare("owner");
+            var message = message(1);
+            message.setExecutionDeadlineAt(Date.from(Instant.now().plusSeconds(4)));
+            assertThatThrownBy(() -> stages.modelStream(message, execution, () -> {
+                calls.incrementAndGet();
+                return reactor.core.publisher.Flux.<String>never().doOnCancel(cancellations::incrementAndGet);
+            }, chunks -> chunks.collectList()).block(Duration.ofSeconds(6)))
+                    .isInstanceOf(AiStageRunner.DeadlineExceeded.class).hasMessage("EXECUTION_TIMEOUT");
+            assertThat(calls).hasValue(2);
+            assertThat(cancellations).hasValue(2);
+        }
+    }
+
+    /** 供应商连续超时时保留原阶段错误码；不能再发第三次请求，也不能把失败转换为“没有商品”或“没有政策”。 */
+    @Test
+    void repeatedTransportTimeoutStopsAfterOneRetry() {
+        var conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        var limits = new AiExecutionProperties();
+        var calls = new AtomicInteger();
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = new AiTaskRegistry(limits).prepare("owner");
+            assertThatThrownBy(() -> stages.modelRead(message(1), execution, AiStageRunner.Phase.INTENT, () -> {
+                calls.incrementAndGet();
+                throw new RuntimeException(new java.net.SocketTimeoutException());
+            }).block()).isInstanceOf(AiStageRunner.DeadlineExceeded.class).hasMessage("INTENT_TIMEOUT");
+            assertThat(calls).hasValue(2);
+        }
+    }
+
+    /** 第一轮传输失败后用户已取消。重新排队时必须查库并停止，不能继续请求模型或产生成功回答。 */
+    @Test
+    void cancellationBetweenAttemptsPreventsAnotherRequest() {
+        var conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true, false);
+        var limits = new AiExecutionProperties();
+        var calls = new AtomicInteger();
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = new AiTaskRegistry(limits).prepare("owner");
+            assertThat(stages.modelRead(message(1), execution, AiStageRunner.Phase.GENERATION, () -> {
+                calls.incrementAndGet();
+                throw new RuntimeException(new java.net.SocketException());
+            }).block()).isNull();
+            assertThat(calls).hasValue(1);
+            verify(conversations, times(2)).isExecutionActive(any());
+        }
+    }
+
+    /** 验证补试开关只作用于主动选择的模型调用，普通阶段和证书错误即使存在嵌套网络异常也只执行一次。 */
+    @Test
+    void retryDoesNotApplyToBusinessCallsOrPermanentFailures() {
+        var conversations = mock(AiConversationService.class);
+        when(conversations.isExecutionActive(any())).thenReturn(true);
+        var limits = new AiExecutionProperties();
+        var calls = new AtomicInteger();
+        try (var stages = new AiStageRunner(conversations, limits)) {
+            var execution = new AiTaskRegistry(limits).prepare("owner");
+            var socket = new java.net.SocketException();
+            assertThatThrownBy(() -> stages.blocking(message(1), execution, AiStageRunner.Phase.QUERY, () -> {
+                calls.incrementAndGet();
+                throw new RuntimeException(socket);
+            }).block()).hasCause(socket);
+            var certificate = new java.security.cert.CertificateException(socket);
+            assertThatThrownBy(() -> stages.modelRead(message(2), execution, AiStageRunner.Phase.INTENT, () -> {
+                calls.incrementAndGet();
+                throw new RuntimeException(certificate);
+            }).block()).hasCause(certificate);
+            limits.setModelRetryEnabled(false);
+            assertThatThrownBy(() -> stages.modelRead(message(3), execution, AiStageRunner.Phase.INTENT, () -> {
+                calls.incrementAndGet();
+                throw new RuntimeException(socket);
+            }).block()).hasCause(socket);
+            assertThat(calls).hasValue(3);
+        }
+    }
+
     /** 唯一工作线程交接同一请求的下一阶段时，队列已经有一条消息在等待。 */
     @Test
     void acceptedMessageContinuesWhileTheStageQueueIsFull() throws Exception {

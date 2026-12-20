@@ -177,7 +177,8 @@ public class PromptVersionService {
      */
     private static void requireProtocol(PromptTypeEnum type, String content) {
         var protocol = switch (type) {
-            case FAQ -> List.of("citations","answer","UNCERTAIN","OK","status");
+            // 新版仅返回状态和引用。旧版包含额外的 answer 字段，仍可通过检查并支持历史回退。
+            case FAQ -> List.of("citations","UNCERTAIN","OK","status");
             case PRODUCT_SEARCH -> List.of("productId");
             case USER_INTENT -> List.of("intent","PRODUCT_SEARCH","QUERY_ORDER","CHAT");
             default -> List.<String>of();

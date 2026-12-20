@@ -4,8 +4,11 @@ import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.entity.po.AgentMessage;
 import com.easymall.service.AiTaskRegistry.Execution;
 import jakarta.annotation.PreDestroy;
+import lombok.extern.slf4j.Slf4j;
+import org.reactivestreams.Publisher;
 import org.springframework.stereotype.Component;
 import reactor.core.Exceptions;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.time.Duration;
@@ -16,6 +19,8 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -24,6 +29,7 @@ import java.util.function.Supplier;
  * 启动流式生成时，工作线程负责状态校验和建流，后续由响应式链路消费分片。
  */
 @Component
+@Slf4j
 public class AiStageRunner implements AutoCloseable {
     private final AiConversationService conversations;
     private final AiExecutionProperties limits;
@@ -58,6 +64,35 @@ public class AiStageRunner implements AutoCloseable {
      * @return 阶段结果。消息已终结或不再占用会话时返回空
      */
     public <T> Mono<T> run(AgentMessage message, Execution execution, Phase phase, Supplier<Mono<T>> action) {
+        // 普通阶段可能涉及业务操作，保持单次执行。只有调用方明确声明为只读的模型请求才能重试。
+        return stage(message, execution, phase, action, Flux::singleOrEmpty, false);
+    }
+
+    /**
+     * 用于只读的意图分析、向量检索和候选选择。每次尝试重新调用供应器，不能复用已经失败的 HTTP 请求。
+     * 不允许把发消息、修改订单、发布索引等操作放进来。数据库查询仍由 blocking 单独调度。
+     */
+    public <T> Mono<T> modelRead(AgentMessage message, Execution execution, Phase phase, Supplier<T> action) {
+        // 查询阶段不允许重试
+        if (phase == Phase.QUERY) {
+            throw new IllegalArgumentException("查询阶段不执行模型重试");
+        }
+        return stage(message, execution, phase, () -> Mono.justOrEmpty(action.get()), Flux::singleOrEmpty, true);
+    }
+
+    /**
+     * 只重新建立尚未返回正文的模型流。消费函数只装配一次，拼接正文、限制长度和推送分片都在重试范围外。
+     * 例如模型已推送“您好”后断线，页面会收到真实失败状态，绝不会再从头拼接第二份回答。
+     */
+    public <T> Mono<T> modelStream(AgentMessage message, Execution execution, Supplier<Flux<String>> open,
+                                   Function<Flux<String>, Mono<T>> consume) {
+        return stage(message, execution, Phase.GENERATION, open, consume, true);
+    }
+
+    /** 阶段预算只在首次订阅时计算一次，包含排队、状态检查、两次尝试和完整的流式消费。 */
+    private <T, R> Mono<R> stage(AgentMessage message, Execution execution, Phase phase,
+                                  Supplier<? extends Publisher<T>> action, Function<Flux<T>, Mono<R>> consume,
+                                  boolean retryable) {
         return Mono.defer(() -> {
             // 计算剩余时限，阶段时限与总时限取短者
             Duration remaining = remaining(message);
@@ -74,8 +109,10 @@ public class AiStageRunner implements AutoCloseable {
             });
             // 判断是使用总时限还是阶段时限
             boolean totalFirst = remaining.compareTo(phaseLimit) <= 0;
-            // 提交任务
-            return submit(execution, () -> {
+            Duration budget = totalFirst ? remaining : phaseLimit;
+            // 每次订阅单独维护状态。同一阶段重试时仍核验会话归属，但只发送一次进入阶段的通知。
+            var started = new AtomicBoolean();
+            Flux<T> source = submit(execution, () -> {
                 // 实际轮到执行时再查数据库，覆盖排队期间发生的取消、超时或活动消息切换。
                 if (execution.stopped() || !conversations.isExecutionActive(message)) {
                     return Mono.<T>empty();
@@ -87,17 +124,64 @@ public class AiStageRunner implements AutoCloseable {
                 if (!remaining(message).isPositive()) {
                     throw new DeadlineExceeded("EXECUTION_TIMEOUT");
                 }
-                // 进入阶段
-                execution.enter(phase.name());
+                if (started.compareAndSet(false, true)) execution.enter(phase.name());
                 // 执行阶段操作
                 return action.get();
-            }).flatMap(result -> result)
+            }).flatMapMany(result -> result);
+            if (retryable && limits.isModelRetryEnabled()) {
+                source = retryBeforeFirstResult(source, started, execution, message, phase, budget);
+            }
+            return consume.apply(source)
                     // 超时作用于从排队到阶段取到结果的整段时间，并向上游传播取消。
-                    .timeout(totalFirst ? remaining : phaseLimit,
+                    .timeout(budget,
                             Mono.error(new DeadlineExceeded(totalFirst ? "EXECUTION_TIMEOUT" : phase.name() + "_TIMEOUT")))
                     .onErrorMap(AiStageRunner::hasTransportTimeout,
                             failure -> new DeadlineExceeded(phase.name() + "_TIMEOUT", failure));
         });
+    }
+
+    /**
+     * 上游连接偶尔一直不返回，等到阶段超时才重试已经没有预算。因此在首个结果前给第二次请求预留约三分之一。
+     * 正常情况下意图/检索首次等待 10 秒，生成等待约 26.7 秒。阶段预算过短时保留原有的单次机会。
+     * 排队或核验会话还没结束时不提前取消。首个结果之后只受外层阶段总时限和 HTTP 读超时约束。
+     */
+    private <T> Flux<T> retryBeforeFirstResult(Flux<T> source, AtomicBoolean started, Execution execution,
+                                               AgentMessage message, Phase phase, Duration budget) {
+        if (budget.compareTo(Duration.ofSeconds(3)) < 0) return source;
+        var delivered = new AtomicBoolean();
+        Mono<Long> firstLimit = Mono.delay(budget.minus(budget.dividedBy(3)))
+                .flatMap(tick -> started.get() ? Mono.just(tick) : Mono.never());
+        return source.timeout(firstLimit, ignored -> Mono.never())
+                .doOnNext(ignored -> delivered.set(true))
+                .onErrorResume(error -> {
+                    // 首次超时会先取消原订阅，阻塞调用收到中断，流式连接由 AiStreamCancellation 关闭。
+                    // 仅返回原始的冷流，不递归套用本方法，第二次失败按原错误处理，不能无限重试。
+                    if (!started.get() || delivered.get() || execution.stopped() || !transientFailure(error)) {
+                        return Flux.error(error);
+                    }
+                    // 仅记录异常类型和消息编号，便于区分握手断连与超时，不把原问题、模型响应或认证信息写入日志。
+                    log.warn("AI 首次请求异常，阶段内重试一次 messageId={} phase={} cause={}",
+                            message.getMessageId(), phase, org.springframework.core.NestedExceptionUtils
+                                    .getMostSpecificCause(error).getClass().getSimpleName());
+                    return source;
+                });
+    }
+
+    /**
+     * 客户端通常把底层异常包装多次。只放行超时、连接中断以及模型 SDK 标记的临时故障。
+     * 不按异常消息中的关键词判断，证书校验失败、非法入参、响应解析错误等都不应通过反复请求来掩盖。
+     */
+    private static boolean transientFailure(Throwable error) {
+        boolean retry = hasTransportTimeout(error);
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof InterruptedException || cause instanceof java.util.concurrent.CancellationException
+                    || cause instanceof java.security.cert.CertificateException || cause instanceof javax.net.ssl.SSLPeerUnverifiedException
+                    || cause instanceof org.springframework.ai.retry.NonTransientAiException) return false;
+            if (cause instanceof java.net.SocketException || cause instanceof java.nio.channels.ClosedChannelException
+                    || cause instanceof java.io.EOFException || cause instanceof reactor.netty.http.client.PrematureCloseException
+                    || cause instanceof org.springframework.ai.retry.TransientAiException) retry = true;
+        }
+        return retry;
     }
 
     /** 根据数据库受理时保存的绝对截止时间计算剩余时长，阶段切换时沿用这个截止时间。 */

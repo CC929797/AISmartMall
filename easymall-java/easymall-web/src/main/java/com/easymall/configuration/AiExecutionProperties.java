@@ -69,7 +69,7 @@ public class AiExecutionProperties {
     @Min(1)
     private int generationTimeoutSeconds = 40;
     /**
-     * 建立模型 HTTP 连接的时限，传给 Reactor Netty 时会换算成毫秒。
+     * 同步聊天与流式聊天建立 HTTP 连接的时限。流式客户端传给 Reactor Netty 时会换算成毫秒。
      */
     @Min(1)
     @Max(3600)
@@ -79,6 +79,11 @@ public class AiExecutionProperties {
      */
     @Min(1)
     private int readTimeoutSeconds = 30;
+    /**
+     * 是否允许在原阶段预算内对只读模型请求补试一次。默认开启，需要对照单次调用时可配置
+     * ai.execution.model-retry-enabled=false。该选项不影响业务查询、整体截止时间和已输出正文的流。
+     */
+    private boolean modelRetryEnabled = true;
     /**
      * 发送给 OpenAI 兼容模型的生成 Token 上限。
      */

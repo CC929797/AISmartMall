@@ -91,26 +91,77 @@ public final class FaqCitationValidator {
     }
 
     /**
-     * 校验 AI 返回的答案及引用
-     * 引用必须非空、互不重复、全部来自本轮。严格 JSON 解析同时拒绝重复字段和对象后的附加话术。
-     * 最后按模型选择的顺序逐字核对正文；即使 ID 合法，篡改“七天”为“三十天”仍然不能通过。
+     * 失败只携带内部原因码，模型返回的文字、无效编号和政策正文都不写入日志。
      */
+    record Validation(List<FaqSource> selected, String failure) {
+        private static Validation reject(String reason) {
+            return new Validation(List.of(), reason);
+        }
+    }
+
+    /** 保留按列表判断通过与否的入口，在线回答还需要用检查结果记录具体拒答原因。 */
     public static List<FaqSource> validate(String response, List<FaqSource> sources) {
-        if (response==null || response.isBlank() || conflicting(sources)) return List.of();
+        return check(response, sources).selected();
+    }
+
+    /**
+     * 校验 FAQ 引用是否合法
+     * 新协议只选择本轮来源，正文由后端组装。已发布的旧模板可能仍然复制 answer，
+     * 因此兼容三字段对象，但旧正文只能有平台换行和全半角空格差异，不能删减例外、篡改期限或附加承诺。
+     * 任意一个编号非法时拒绝整次回答，不保留其中看似正确的一部分。
+     */
+    static Validation check(String response, List<FaqSource> sources) {
+        if (conflicting(sources)) {
+            return Validation.reject("FAQ_CONFLICT");
+        }
+        if (response == null || response.isBlank()) {
+            return Validation.reject("FAQ_INVALID_RESPONSE");
+        }
         try {
             var result = JSON.readTree(response);
-            if (!result.isObject() || result.size()!=3 || !"OK".equals(result.path("status").textValue())) return List.of();
+            if (result == null || !result.isObject()) {
+                return Validation.reject("FAQ_INVALID_RESPONSE");
+            }
+            String status = result.path("status").textValue();
+            if ("UNCERTAIN".equals(status)) {
+                return Validation.reject("FAQ_MODEL_UNCERTAIN");
+            }
+            // 先校验字段数，再检查必需字段的具体类型，防止混入 action、工具参数或任意额外内容。
+            if (!"OK".equals(status) || result.size() != (result.has("answer") ? 3 : 2)) {
+                return Validation.reject("FAQ_INVALID_RESPONSE");
+            }
             var ids = result.path("citations");
-            if (!ids.isArray() || ids.isEmpty() || ids.size()>3) return List.of();
+            if (!ids.isArray() || ids.isEmpty() || ids.size()>3) {
+                return Validation.reject("FAQ_INVALID_CITATION");
+            }
             var selected = new LinkedHashSet<FaqSource>();
             for (var id : ids) {
                 var source = sources.stream().filter(s -> s.sourceId().equals(id.textValue())).findFirst();
-                if (source.isEmpty() || !selected.add(source.get())) return List.of();
+                // 检查来源是否存在且未重复
+                if (source.isEmpty() || !selected.add(source.get())) {
+                    return Validation.reject("FAQ_INVALID_CITATION");
+                }
             }
-            String expected = String.join("\n",selected.stream().map(FaqSource::content).toList());
-            return expected.equals(result.path("answer").textValue()) ? List.copyOf(selected) : List.of();
+
+            if (result.has("answer")) {
+                String actual = result.get("answer").textValue();
+                String expected = String.join("\n", selected.stream().map(FaqSource::content).toList());
+                if (actual == null || !comparisonText(expected).equals(comparisonText(actual))) {
+                    return Validation.reject("FAQ_CONTENT_MISMATCH");
+                }
+            }
+            return new Validation(List.copyOf(selected), null);
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
-            return List.of();
+            return Validation.reject("FAQ_INVALID_RESPONSE");
         }
+    }
+
+    /**
+     * 旧模板在复制“第九条　归还地点”时可能把全角空格写成一个普通空格，只在比较时做一对一替换。
+     * 不删除或合并空白，也不对数字、标点和字母做宽泛的字符转换，避免放过识别码、金额和段落的改动。
+     * 校验成功后返回的仍是 selected 中的原始来源，展示和入库均保留知识库原文的排版。
+     */
+    private static String comparisonText(String text) {
+        return text.replace("\r\n", "\n").replace('\u3000', ' ');
     }
 }

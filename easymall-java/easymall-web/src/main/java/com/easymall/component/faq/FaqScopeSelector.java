@@ -20,6 +20,10 @@ final class FaqScopeSelector {
 
     // 按完整字母数字串识别带数字的型号，防止短型号误中较长的型号。纯数字可能是期限或价格。
     private static final Pattern MODEL = Pattern.compile("(?<![a-z0-9])[a-z]+-?[0-9][a-z0-9]*(?:-[a-z0-9]+)*(?![a-z0-9])");
+    // F 开头也可能是真实商品型号。只移除明确出现在“来源填…”“引用编号…”等语境中的编号，
+    // 避免用户指定的引用被当成另一个商品型号，错误扩大或缩小知识范围。
+    private static final Pattern USER_CITATION = Pattern.compile(
+            "(?:来源|引用|出处)\\s*(?:编号|标号)?\\s*(?:请)?(?:直接)?(?:填|写|标|改|指定)?(?:为|成|上)?\\s*[:：]?\\s*\\[?f\\d+(?![a-z0-9-])\\]?");
     // 只解析运营人员明确写出的正向范围。遇到否定、列举或复合限制，保留原条件交由后续核验。
     private static final Pattern ONLY = Pattern.compile("^(?:仅限|仅适用于|适用于)([^，,。；;、\\s]+)(?:[,，。；;]|$)");
 
@@ -43,7 +47,7 @@ final class FaqScopeSelector {
         }
         String query = normalize(question);
         // 提取问题中的型号
-        var models = models(query);
+        var models = models(USER_CITATION.matcher(query).replaceAll(" "));
         // 提取问题中的主题
         var topics = FaqCitationValidator.topics(query);
         // 初始候选集
