@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.easymall.mappers.AiActionMapper">
+    <!-- 投影采用 record 的构造顺序，新增表字段不会自动进入 Web 响应。 -->
+    <sql id="columns">
+        action_id,owner_id,conversation_id,message_id,action_type,target_id,parameters_snapshot,
+        snapshot_version,parameters_hash,status,expires_at,business_request_id,business_result_id,result,version
+    </sql>
+
+    <!-- 只从已有消息建立关联。消息重试时不覆盖原快照，也不延长过期时间。 -->
+    <insert id="create">
+        INSERT INTO ai_action_request
+          (action_id,owner_id,conversation_id,message_id,action_type,target_id,parameters_snapshot,
+           snapshot_version,parameters_hash,status,expires_at,business_request_id,result,created_at,updated_at)
+        SELECT #{a.actionId},m.user_id,m.conversation_id,m.message_id,#{a.actionType},#{a.targetId},
+               #{a.parametersSnapshot},#{a.snapshotVersion},#{a.parametersHash},'PENDING_CONFIRMATION',
+               TIMESTAMPADD(SECOND,#{ttl},UTC_TIMESTAMP(6)),#{a.businessRequestId},'PENDING_CONFIRMATION',
+               UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
+        FROM agent_message m
+        WHERE m.message_id=#{a.messageId} AND BINARY m.user_id=#{a.ownerId}
+          AND BINARY m.conversation_id=#{a.conversationId}
+        ON DUPLICATE KEY UPDATE action_id=ai_action_request.action_id
+    </insert>
+    <select id="byMessage" resultType="com.easymall.action.AiActionRequest">
+        SELECT <include refid="columns"/> FROM ai_action_request
+        WHERE owner_id=#{owner} AND message_id=#{message} FOR UPDATE
+    </select>
+    <select id="lock" resultType="com.easymall.action.AiActionRequest" flushCache="true">
+        SELECT <include refid="columns"/> FROM ai_action_request
+        WHERE action_id=#{id} AND owner_id=#{owner} FOR UPDATE
+    </select>
+    <select id="expired" resultType="boolean" flushCache="true">
+        SELECT expires_at &lt;= UTC_TIMESTAMP(6) FROM ai_action_request WHERE action_id=#{id}
+    </select>
+
+    <!-- 待确认只可领取一次。即使业务复核耗时跨过截止点，最终 UPDATE 仍会阻止执行。
+         先持久化执行权和查证时间，再调用外部服务，避免进程崩溃后记录无人接管。 -->
+    <update id="change">
+        UPDATE ai_action_request
+        SET status=#{next},result=#{result},version=version+1,updated_at=UTC_TIMESTAMP(6),
+            business_result_id=COALESCE(business_result_id,#{businessId,jdbcType=VARCHAR}),
+            confirmed_at=IF(#{next}='EXECUTING',UTC_TIMESTAMP(6),confirmed_at),
+            next_check_at=IF(#{next} IN ('UNKNOWN','EXECUTING'),TIMESTAMPADD(SECOND,60,UTC_TIMESTAMP(6)),NULL),
+            finished_at=IF(#{next} IN ('UNKNOWN','EXECUTING'),NULL,UTC_TIMESTAMP(6))
+        WHERE action_id=#{a.actionId} AND owner_id=#{a.ownerId} AND version=#{a.version} AND status=#{a.status}
+          AND (status!='PENDING_CONFIRMATION' OR #{next}='EXPIRED' OR expires_at > UTC_TIMESTAMP(6))
+    </update>
+    <insert id="audit">
+        INSERT INTO ai_action_audit
+            (action_id,version,owner_id,actor_type,action_type,target_id,business_request_id,
+             tool_name,from_status,to_status,result,created_at)
+        SELECT action_id,version,owner_id,#{actor},action_type,target_id,business_request_id,
+               #{tool},#{before,jdbcType=VARCHAR},status,result,UTC_TIMESTAMP(6)
+        FROM ai_action_request WHERE action_id=#{id}
+    </insert>
+
+    <!-- 按到期时间处理积压。重新安排下一次查证只改变调度时间，不制造新的业务版本。 -->
+    <select id="due" resultType="com.easymall.action.AiActionRequest">
+        SELECT <include refid="columns"/> FROM ai_action_request
+        WHERE (status='PENDING_CONFIRMATION' AND expires_at &lt;= UTC_TIMESTAMP(6))
+           OR (status IN ('EXECUTING','UNKNOWN') AND next_check_at &lt;= UTC_TIMESTAMP(6))
+        ORDER BY COALESCE(next_check_at,expires_at),action_id LIMIT 50
+    </select>
+    <update id="reserveCheck">
+        UPDATE ai_action_request SET next_check_at=TIMESTAMPADD(SECOND,60,UTC_TIMESTAMP(6))
+        WHERE action_id=#{a.actionId} AND version=#{a.version} AND status IN ('EXECUTING','UNKNOWN')
+          AND next_check_at &lt;= UTC_TIMESTAMP(6)
+    </update>
+</mapper>

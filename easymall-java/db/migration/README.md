@@ -1,5 +1,7 @@
 # 数据库迁移记录
 
+步骤 23 第一阶段使用 [AI 售后动作与审计迁移](V20261223_01__ai_action_request.sql)。依赖已完成会话迁移的 agent_message。MySQL 8.0.16+ 下备份并核对同名表后执行一次，再按需开启 Web 的 `ai.action.enabled`。默认关闭，当前没有注册真实写执行器。可关闭开关回退应用功能，保留审计和未决记录。
+
 本目录在阶段 0 建立，用于保存后续经过验证的结构迁移。没有配置 Flyway / Liquibase 自动执行迁移，脚本需按对应验证记录单独执行。
 
 步骤04新增 V20261103_01__expand_password_hash.sql，扩容现有密码列并调整为区分大小写的排序规则。已在隔离 easymall_test 验证；已有开发库需按[密码迁移记录](../../docs/verification/04-password-migration.md)单独执行，应用不会自动运行该脚本。
