@@ -1887,8 +1887,29 @@ class ChatResponseBoundaryTest {
         assertThat(cancelled).isTrue();
     }
 
-    @Test
-    void orderLookupStillUsesAuthenticatedOwnerAndInvalidTargetProducesGuidance() {
+    // 模型只给出订单意图时，复现页面的重复粘贴、换行和不同编号格式。
+    // 编号不确定时必须停在澄清，不能猜一个编号，也不能放宽为查询所有近期订单。
+    @ParameterizedTest
+    @ValueSource(strings = {"我的订单我的订单A1现在是什么状态？\n现在是什么状态？", "查询订单ABC123",
+            "帮我查查A1这个订单", "订单 123", "查一下订单号：", "支付单号1234567890",
+            "帮我查询订单详情\n20261223142615D98DK6TUAFVT70MQ", "这笔订单发货了吗", "查询订单Ａ１"})
+    void missingSingleOrderTargetNeverExpandsIntoList(String question) {
+        var remote = mock(McpReadClient.class);
+        var local = mock(McpReadService.class);
+        ReflectionTestUtils.setField(component, "mcpReadClient", remote);
+        ReflectionTestUtils.setField(component, "mcpReadService", local);
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"QUERY_ORDER\"}");
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.errorCode()).isEqualTo("INVALID_ARGUMENT");
+        assertThat(answer.text()).contains("主订单号");
+        verifyNoInteractions(remote, local, orders);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"我的订单", "查询最近15天的订单", "我最近买了什么东西？", "查看我的订单"})
+    void orderLookupStillUsesAuthenticatedOwnerAndInvalidTargetProducesGuidance(String question) {
+        message.setUserMessage(question);
         when(call.content()).thenReturn("{\"intent\":\"QUERY_ORDER\"}",
                 "{\"intent\":\"QUERY_ORDER\",\"payOrderId\":\"PAY123\"}");
         when(orders.findListByParam(any())).thenReturn(List.of());

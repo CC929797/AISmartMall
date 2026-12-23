@@ -109,6 +109,12 @@ public class ChatComponent {
     private static final Pattern REFUND_PROGRESS = Pattern.compile(
             "退款(?:的)?(?:进度|状态|到哪|到账了吗|到账了没|成功了吗|怎么还没到|还没到)"
             + "|(?:我的|这笔|这单|查一下|查查).{0,8}退款.{0,10}(?:到账|到帐|退回|处理完)");
+    // 覆盖编号标签、单笔指代、紧随“订单”的短编号，以及单独粘贴的长数字或字母数字混合编号。
+    // 普通的“最近15天的订单”没有这些特征，仍按当前登录用户查询列表。
+    private static final Pattern SINGLE_ORDER_HINT = Pattern.compile(
+            "(?:订单(?:明细)?|支付单|交易单|明细单)(?:编号|号)|订单详情"
+                    + "|[这那上下一]一?(?:笔|个|张)订单|[这那]一?单"
+                    + "|订单\\s*[:#]?\\s*[a-zA-Z0-9]|[a-zA-Z][0-9]|[0-9][a-zA-Z]|[0-9]{6,}");
 
     @Resource
     private AiHistoryContext historyContext;
@@ -892,14 +898,24 @@ public class ChatComponent {
                 .withState(ShoppingSessionState.pending(query, cards));
     }
 
+
+
+    private static boolean mentionsSingleOrder(String question) {
+        // 仅在判定提示语时统一全角字符，保留用户原文和工具参数。find 允许换行或重复粘贴。
+        return question != null && SINGLE_ORDER_HINT.matcher(
+                java.text.Normalizer.normalize(question, java.text.Normalizer.Form.NFKC)).find();
+    }
+
     /**
      * 查询订单
      * 有主订单号时使用单笔查询，省略全部编号时才进入近期列表。明细号和支付单号不能当成主订单号。
      * 两条路径都受步骤 12 的阶段时限、取消及消息状态检查约束。远程失败不会再次走本地查询。
      */
     private Mono<Answer> queryOrder(AgentMessage message, Execution execution, OrderToolTarget target) {
-        // 检查订单查询参数
-        if (target.invalidOrderLookup()) {
+        // QUERY_ORDER 同时承载“我的订单”和“订单 A1 怎么样了”。模型漏填 orderId 时，
+        // 先用用户原话判断是否需要澄清，避免把单笔查询扩大为最近订单列表。
+        // 只判断是否疑似指定了订单，不从原文猜测主订单号，更不能把支付单号当主订单号。
+        if (target.invalidOrderLookup() || (target.orderId() == null && mentionsSingleOrder(message.getUserMessage()))) {
             return Mono.just(guidance("INVALID_ARGUMENT", "请输入主订单号，或前往 [我的订单](/my/orders) 查询。"));
         }
         // 尝试使用远程只读服务查询订单
