@@ -27,8 +27,11 @@ import com.easymall.entity.enums.PromptTypeEnum;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.entity.po.AgentMessage;
-import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.query.OrderInfoQuery;
+import com.easymall.mcp.McpReadClient;
+import com.easymall.mcp.ReadModels.OrderSummary;
+import com.easymall.service.McpReadService;
+import org.springframework.beans.factory.annotation.Autowired;
 import com.easymall.service.AiConversationService;
 import com.easymall.service.AiStageRunner;
 import com.easymall.service.AiStageRunner.Phase;
@@ -130,6 +133,11 @@ public class ChatComponent {
     private ShoppingSearchProperties shoppingSearchProperties;
     @Resource
     private OrderInfoService orderInfoService;
+    @Resource
+    private McpReadService mcpReadService;
+    // 仅在显式启用远程客户端时存在。是否启用由服务配置决定，模型无权选择调用路径。
+    @Autowired(required = false)
+    private McpReadClient mcpReadClient;
     @Resource
     private PromptVersionService promptVersionService;
     @Resource
@@ -406,8 +414,7 @@ public class ChatComponent {
                     // 商品查询
                     case PRODUCT_SEARCH -> searchProduct(message, execution, result, followUp);
                     // 查询订单
-                    case QUERY_ORDER -> stages.blocking(message, execution, Phase.QUERY,
-                            () -> queryOrder(message, result.target()));
+                    case QUERY_ORDER -> queryOrder(message, execution, result.target());
                     // 订单相关操作
                     case CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
                             Mono.just(orderGuidance(result.intent(), result.target()));
@@ -886,24 +893,58 @@ public class ChatComponent {
     }
 
     /**
-     * 按登录用户查询近期订单，可用合法的主订单号缩小范围。
-     * */
-    private Answer queryOrder(AgentMessage message, OrderToolTarget target) {
-        // 校验订单查询参数(三个参数：主订单号、子订单ID、支付订单ID至少要有一个)
+     * 查询订单
+     * 有主订单号时使用单笔查询，省略全部编号时才进入近期列表。明细号和支付单号不能当成主订单号。
+     * 两条路径都受步骤 12 的阶段时限、取消及消息状态检查约束。远程失败不会再次走本地查询。
+     */
+    private Mono<Answer> queryOrder(AgentMessage message, Execution execution, OrderToolTarget target) {
+        // 检查订单查询参数
         if (target.invalidOrderLookup()) {
-            return guidance("INVALID_ARGUMENT", "请输入主订单号，或前往 [我的订单](/my/orders) 查询。");
+            return Mono.just(guidance("INVALID_ARGUMENT", "请输入主订单号，或前往 [我的订单](/my/orders) 查询。"));
+        }
+        // 尝试使用远程只读服务查询订单
+        if (target.orderId() != null && mcpReadClient != null) {
+            // 仅传递受理时确认的用户与主订单号，不把模型原文、工具响应或凭据交回模型。
+            // 并设置查询时间为10秒，超时则返回错误。
+            return stages.run(message, execution, Phase.QUERY, () -> Mono.defer(() ->
+                            mcpReadClient.order(execution.requireCaller(message.getUserId(), message.getMessageId()),
+                                    target.orderId()))
+                    // 把最终的结果转换为卡片
+                    .map(result -> orderCards(result.stream().toList()))
+                    .onErrorMap(failure -> new AnswerException("ORDER_LOOKUP_FAILED", failure)));
+        }
+        return stages.blocking(message, execution, Phase.QUERY, () -> call("ORDER_LOOKUP_FAILED", () -> {
+            if (target.orderId() != null) {
+                return orderCards(mcpReadService.findOwnedOrder(message.getUserId(), target.orderId()).stream().toList());
+            }
+            return recentOrders(message.getUserId());
+        }));
+    }
+
+    /**
+     * 通用 Mapper 的 userId 条件是可选的，调用前拒绝空身份，返回后再核对每条归属。
+     * */
+    private Answer recentOrders(String owner) {
+        // 拒绝空身份,检查消息归属
+        if (owner == null || owner.isBlank()) {
+            throw new SecurityException("缺少订单归属");
         }
         OrderInfoQuery query = new OrderInfoQuery();
         query.setOrderTimeStart(DateUtil.getBeforeDay(Constants.LATEST_ORDER_DAYS, DateTimePatternEnum.YYYY_MM_DD.getPattern()));
         query.setOrderTimeEnd(DateUtil.format(new Date(), DateTimePatternEnum.YYYY_MM_DD.getPattern()));
-        query.setOrderId(target.orderId());
-        query.setUserId(message.getUserId());
+        query.setUserId(owner);
         query.setOrderBy("o.order_time desc");
         query.setQueryItems(true);
         query.setExecuteOrderStatusList(new Integer[]{OrderStatusEnum.DELETE.getStatus()});
-        List<OrderInfo> orders = call("ORDER_LOOKUP_FAILED", () -> orderInfoService.findListByParam(query));
+        return orderCards(orderInfoService.findListByParam(query).stream()
+                .filter(order -> owner.equals(order.getUserId())).map(OrderSummary::from).toList());
+    }
 
-        return Answer.card(UserIntentEnum.QUERY_ORDER, orders, orders.stream().map(OrderInfo::getOrderId).toList());
+    /**
+     * 统一输出精简卡片，历史只记录实际返回的订单号，查无记录时不保存用户猜测的编号。
+     */
+    private Answer orderCards(List<OrderSummary> orders) {
+        return Answer.card(UserIntentEnum.QUERY_ORDER, orders, orders.stream().map(OrderSummary::orderId).toList());
     }
 
     /**

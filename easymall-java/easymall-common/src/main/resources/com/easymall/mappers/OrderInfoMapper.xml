@@ -64,6 +64,20 @@
 	</resultMap>
 
 
+    <!-- 按主订单归属先限制可见范围，再读取详情。只取聊天卡片需要的字段以及服务端复核用的 user_id。
+         结束日期为明日零点，与原有近 15 天查询一致。不能对联表结果 LIMIT 1，否则一单多件会丢明细。 -->
+    <select id="selectOwnedSummary" resultMap="base_result_map">
+        SELECT o.order_id, o.user_id, o.order_time, o.amount, o.order_status,
+               i.order_item_id, i.cover, i.product_id, i.product_name, i.property_info,
+               i.item_amount, i.buy_count, i.order_item_status
+        FROM order_info o
+        LEFT JOIN order_item i ON i.order_id = o.order_id
+        WHERE o.user_id = #{owner} AND o.order_id = #{orderId}
+          AND o.order_status != #{deleted}
+          AND o.order_time &gt;= #{start} AND o.order_time &lt; #{end}
+        ORDER BY i.order_item_id
+    </select>
+
 	<!-- 通用查询结果列-->
 	<sql id="base_column_list">
 		 o.order_id,o.amount,o.user_id,o.order_time,o.order_status,

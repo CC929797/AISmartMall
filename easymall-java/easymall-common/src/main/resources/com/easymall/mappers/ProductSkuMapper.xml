@@ -3,6 +3,17 @@
     "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easymall.mappers.ProductSkuMapper">
 
+    <!-- 商品详情和库存共用相同的可见性条件。缺货的有效 SKU 仍保留，便于区分“无货”和“商品不可见”。
+         不使用商品表缓存的最低价，也不为缺价 SKU 填入零元。列顺序对应 ListingRow 构造参数。 -->
+    <select id="selectListedVariants" resultType="com.easymall.mappers.ProductSkuMapper$ListingRow">
+        SELECT p.product_id, p.product_name, p.cover, s.property_value_id_hash AS sku_id,
+               s.property_value_ids, s.price, s.stock
+        FROM product_info p JOIN product_sku s ON s.product_id = p.product_id
+        WHERE p.product_id = #{productId} AND p.status = #{onSale}
+          AND TRIM(s.property_value_id_hash) != '' AND s.price &gt;= 0
+        ORDER BY s.sort IS NULL, s.sort, s.property_value_id_hash
+    </select>
+
 	<!--实体映射-->
 	<resultMap id="base_result_map" type="com.easymall.entity.po.ProductSku">
 		<!--商品ID-->

@@ -2,6 +2,7 @@ package com.easymall.service;
 
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.exception.BusinessException;
+import com.easymall.security.CurrentUser;
 import org.springframework.stereotype.Component;
 import reactor.core.Disposable;
 import reactor.core.Disposables;
@@ -97,6 +98,24 @@ public class AiTaskRegistry {
 
         private Execution(String owner) {
             this.owner = owner;
+        }
+
+        /**
+         * 校验当前执行句柄是否属于指定用户和消息 ID。
+         * Web 受理消息时已从登录态取得 owner，注册时再绑定持久化消息 ID。
+         * 远程签票前要求两个值同时匹配，避免把别的会话消息交给当前执行句柄。
+         * 只还原业务执行所需的身份，不保留浏览器令牌、昵称等资料，也不从模型参数获取 userId。
+         * @param messageOwner 消息归属的用户Id
+         * @param id 消息 ID
+         */
+        public CurrentUser requireCaller(String messageOwner, Integer id) {
+            synchronized (AiTaskRegistry.this) {
+                if (owner == null || owner.isBlank() || !owner.equals(messageOwner)
+                        || messageId == null || !messageId.equals(id) || active.get(id) != this || stopped()) {
+                    throw new SecurityException("AI 请求归属无效");
+                }
+                return new CurrentUser(owner, null, null, CurrentUser.Role.USER);
+            }
         }
 
         /**

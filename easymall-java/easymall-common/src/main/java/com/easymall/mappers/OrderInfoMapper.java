@@ -11,6 +11,11 @@ import java.util.List;
  */
 public interface OrderInfoMapper<T,P> extends BaseMapper<T,P> {
 
+    /** 聊天单笔订单查询。用户和主订单号必须同时存在，禁止复用后台动态筛选的可选归属条件。 */
+    T selectOwnedSummary(@Param("owner") String owner, @Param("orderId") String orderId,
+                         @Param("start") java.time.LocalDate start, @Param("end") java.time.LocalDate end,
+                         @Param("deleted") Integer deleted);
+
 	/**
 	 * 根据OrderId更新
 	 */

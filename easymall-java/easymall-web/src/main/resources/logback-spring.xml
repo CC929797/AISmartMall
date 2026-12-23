@@ -8,7 +8,10 @@
     <property name="LOG_FILE_NAME" value="easymall-web.log"/>
 
     <!-- 通用日志格式 -->
-    <property name="LOG_PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"/>
+    <!-- 消息和异常一起脱敏，覆盖 Bearer 服务认证与一次性票据头。nopex 防止 Logback 再追加原始堆栈。 -->
+    <!-- SDK 在服务重启时分别在警告和异常中输出 session Optional[...] 与 session ID。
+         两种格式和协议头一起处理，保留业务 traceId 供排查，避免记录可关联到连接的原始会话编号。 -->
+    <property name="LOG_PATTERN" value="%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %replace(%msg%n%ex){'(?i)(?:Bearer[ ]+|(?:X-Mcp-Call-Ticket|MCP_SERVICE_TOKEN|Mcp-Session-Id|session[ ]+Optional|session[ ]+ID)[^a-z0-9_-]{1,16})[a-z0-9_.~+/=-]+','[REDACTED]'}%nopex"/>
 
     <!-- 控制台输出 -->
     <appender name="CONSOLE" class="ch.qos.logback.core.ConsoleAppender">
@@ -47,6 +50,8 @@
     <logger name="org.hibernate" level="INFO"/>
     <logger name="org.mybatis.spring.mapper" level="INFO"/>
     <logger name="io.lettuce.core" level="ERROR"/>
+    <!-- 不启用 SDK 报文跟踪，避免请求头及工具参数随调试日志流出。 -->
+    <logger name="io.modelcontextprotocol" level="WARN"/>
     <logger name="sun.rmi.transport.tcp" level="ERROR"/>
     <!-- 避免 SQL 参数、SDK 请求和模型正文随根级别进入日志。 -->
     <logger name="com.easymall.mappers" level="WARN"/>

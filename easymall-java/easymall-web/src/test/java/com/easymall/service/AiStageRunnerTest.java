@@ -279,6 +279,21 @@ class AiStageRunnerTest {
         }
     }
 
+    /** 只有正在执行的原消息可以取得签票身份，不能复用同账号的其他请求或已经释放的执行句柄。 */
+    @Test
+    void remoteCallerIsBoundToOneLiveMessage() {
+        var registry = new AiTaskRegistry(new AiExecutionProperties());
+        var execution = registry.prepare("owner");
+        assertThatThrownBy(() -> execution.requireCaller("owner", 101)).isInstanceOf(SecurityException.class);
+        execution.reserve();
+        execution.register(101);
+        assertThat(execution.requireCaller("owner", 101).userId()).isEqualTo("owner");
+        assertThatThrownBy(() -> execution.requireCaller("other", 101)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> execution.requireCaller("owner", 102)).isInstanceOf(SecurityException.class);
+        execution.close();
+        assertThatThrownBy(() -> execution.requireCaller("owner", 101)).isInstanceOf(SecurityException.class);
+    }
+
     /** 分别触发单用户和实例总限额，再重复清理同一执行以确认名额只归还一次。 */
     @Test
     void capacityCountsAllAcceptedWorkAndCanOnlyBeReleasedOnce() {

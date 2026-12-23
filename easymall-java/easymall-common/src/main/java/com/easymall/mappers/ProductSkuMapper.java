@@ -10,6 +10,12 @@ import java.util.List;
  */
 public interface ProductSkuMapper<T,P> extends BaseMapper<T,P> {
 
+    /** 同一行同时读取商品公开信息和 SKU 实价、库存。避免拿商品最低价去搭配另一规格的库存。 */
+    record ListingRow(String productId, String productName, String cover, String skuId,
+                      String propertyValueIds, java.math.BigDecimal price, Integer stock) {}
+
+    List<ListingRow> selectListedVariants(@Param("productId") String productId, @Param("onSale") Integer onSale);
+
 	/**
 	 * 根据ProductIdAndPropertyValueIdHash更新
 	 */

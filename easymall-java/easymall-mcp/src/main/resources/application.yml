@@ -25,7 +25,9 @@ spring:
     # MCP 服务
     mcp:
       server:
-        protocol: STREAMABLE # STREAMABLE STATELESS
+        # 只在带有请求级授权过滤器的 Streamable HTTP 上提供同步只读工具，禁止改成无授权的其他传输。
+        protocol: STREAMABLE
+        type: SYNC
         name: easymall-mcp  # 服务器名称
         version: 1.0.0
         streamable-http:
