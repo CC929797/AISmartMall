@@ -114,6 +114,7 @@ public class AiTaskRegistry {
                         || messageId == null || !messageId.equals(id) || active.get(id) != this || stopped()) {
                     throw new SecurityException("AI 请求归属无效");
                 }
+                // 还原业务执行所需的身份
                 return new CurrentUser(owner, null, null, CurrentUser.Role.USER);
             }
         }

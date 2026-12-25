@@ -1,6 +1,11 @@
 package com.easymall.configuration;
 
 import com.easymall.action.ActionExecutor;
+import com.easymall.action.LocalCancellationExecutor;
+import com.easymall.mappers.OrderInfoMapper;
+import com.easymall.entity.po.OrderInfo;
+import com.easymall.entity.query.OrderInfoQuery;
+import com.easymall.service.OrderInfoService;
 import com.easymall.action.AiActionService;
 import com.easymall.mappers.AiActionMapper;
 import org.springframework.beans.factory.ObjectProvider;
@@ -20,6 +25,16 @@ import java.time.Duration;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "ai.action.enabled", havingValue = "true")
 public class AiActionConfiguration {
+    /**
+     * 双开关控制本地取消，绝不把此执行器注册成模型可直接调用的工具。
+     */
+    @Bean
+    @ConditionalOnProperty(name = "ai.action.cancel-order-enabled", havingValue = "true")
+    public LocalCancellationExecutor localCancellationExecutor(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders,
+                                                                OrderInfoService orderService) {
+        return new LocalCancellationExecutor(orders, orderService);
+    }
+
     @Bean
     public AiActionService aiActionService(AiActionMapper mapper, PlatformTransactionManager manager,
             ObjectProvider<ActionExecutor> executors, @Value("${ai.action.confirmation-ttl:5m}") Duration lifetime) {

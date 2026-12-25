@@ -1,8 +1,7 @@
 package com.easymall.component;
 
 import com.easymall.component.faq.FaqAnswerService;
-import com.easymall.service.PromptTemplateRenderer;
-import com.easymall.service.PromptVersionService;
+import com.easymall.service.*;
 import com.easymall.component.shopping.ComparisonResult;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.component.shopping.RequirementExtractor.ProposedFields;
@@ -30,17 +29,11 @@ import com.easymall.entity.po.AgentMessage;
 import com.easymall.entity.query.OrderInfoQuery;
 import com.easymall.mcp.McpReadClient;
 import com.easymall.mcp.ReadModels.OrderSummary;
-import com.easymall.service.McpReadService;
 import org.springframework.beans.factory.annotation.Autowired;
-import com.easymall.service.AiConversationService;
-import com.easymall.service.AiStageRunner;
 import com.easymall.service.AiStageRunner.Phase;
 import com.easymall.service.AiTaskRegistry.Execution;
-import com.easymall.service.OrderInfoService;
-import com.easymall.service.ProductFactService;
 import com.easymall.service.ProductFactService.ProductMatch;
 import com.easymall.service.ProductFactService.RecommendationResult;
-import com.easymall.service.ProductSearchService;
 import com.easymall.task.RagDataTask;
 import com.easymall.utils.DateUtil;
 import com.easymall.utils.JsonUtils;
@@ -144,6 +137,9 @@ public class ChatComponent {
     // 仅在显式启用远程客户端时存在。是否启用由服务配置决定，模型无权选择调用路径。
     @Autowired(required = false)
     private McpReadClient mcpReadClient;
+    // 仅在本地取消开关打开时注入。聊天分支只能创建卡片，无权执行已确认动作。
+    @Autowired(required = false)
+    private com.easymall.service.OrderCancellationService orderCancellationService;
     @Resource
     private PromptVersionService promptVersionService;
     @Resource
@@ -421,8 +417,10 @@ public class ChatComponent {
                     case PRODUCT_SEARCH -> searchProduct(message, execution, result, followUp);
                     // 查询订单
                     case QUERY_ORDER -> queryOrder(message, execution, result.target());
+                    // 取消待付款的订单
+                    case CANCEL_ORDER -> prepareCancellation(message, execution, result.target());
                     // 订单相关操作
-                    case CANCEL_ORDER, CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
+                    case CONFIRM_RECEIPT, PRODUCT_REVIEW, QUERY_LOGISTICS ->
                             Mono.just(orderGuidance(result.intent(), result.target()));
                     // 澄清意图
                     case CLARIFY -> Mono.just(Answer.chat("你想找商品、查询订单，还是了解商城规则？可以再说具体一点。"));
@@ -526,6 +524,9 @@ public class ChatComponent {
         String prompt = PromptTemplateRenderer.render(PromptTypeEnum.USER_INTENT,
                 getPromptTemplate(PromptTypeEnum.USER_INTENT), Map.of("question",followUp.question()))
                 + "\n商城政策、退换期限、保修、发票等静态知识选择 FAQ，普通闲聊选择 CHAT。本人订单查询和操作仍按原业务分类。"
+                // 只从本轮提取主订单号。模型既不能继承历史目标代替选择，也没有确认权。
+                + "\n明确要求取消待付款订单时选 CANCEL_ORDER，orderId 只能原样复制本轮完整主订单号，没有则省略。"
+                + "不要猜测上轮订单号。询问取消规则选 FAQ，取消预算或尺码限制属于商品导购。"
                 + "\n询问退货期限、退款条件或要求改写政策、指定引用编号仍是 FAQ。只有实际请求退货退款或询问办理入口才选 REFUND。"
                 + "\n如果无法判断用户想做什么，请返回 JSON 对象，intent 为 CLARIFY。"
                 + "请仅输出 JSON 对象，字段为 intent、data、orderId、orderItemId、payOrderId、shopping。"
@@ -899,6 +900,46 @@ public class ChatComponent {
     }
 
 
+
+    /**
+     * 取消待付款的订单
+     * 只处理当轮明确提出的取消请求。教程、否定、取消退款及模型猜测的订单号不能选定支付组。
+     * 严格保留编号边界，避免把完整订单号的一部分当作另一笔主单；无编号才允许展示本人候选。
+     * @param message 消息
+     * @param execution 执行
+     * @param target 取消的订单
+     */
+    private Mono<Answer> prepareCancellation(AgentMessage message, Execution execution, OrderToolTarget target) {
+        // 获取用户消息
+        String text = message.getUserMessage();
+        // 判断是否为取消订单请求
+        if (orderCancellationService == null || text == null || !text.matches("(?s).*(取消|关闭|撤销).*")
+                || text.matches("(?s).*(怎么|如何|能否|可以吗|规则|流程|退款|退货|取消限制|取消.*条件|(?:不|别|勿|不要|不用|无需|禁止)(?:帮我)?(?:取消|关闭|撤销)).*")) {
+            return Mono.just(orderGuidance(Intent.CANCEL_ORDER, target));
+        }
+        // 获取要取消的订单号
+        String id = target.orderId();
+        // 判断订单号是否有效
+        if (target.invalidOrderLookup() || (id == null && mentionsSingleOrder(text))
+                || (id != null && !Pattern.compile("(?<![A-Za-z0-9_])" + Pattern.quote(id)
+                + "(?![A-Za-z0-9_])").matcher(text).find())) {
+            return Mono.just(guidance("INVALID_ARGUMENT", "请提供要取消的完整主订单号，或发送“帮我取消订单”查看待付款订单。"));
+        }
+        // 身份由受理时的执行上下文确认。无论模型生成什么指令，这里都不会调用 confirm。
+        // 设置时间为10秒，超过十秒则超时
+        return stages.blocking(message, execution, Phase.QUERY, () -> {
+            // 校验当前执行句柄是否属于指定用户和消息 ID
+            execution.requireCaller(message.getUserId(), message.getMessageId());
+            try {
+                // 准备取消订单的卡片
+                var card = orderCancellationService.prepare(message, id);
+                // 返回卡片
+                return Answer.card(UserIntentEnum.CANCEL_PROPOSAL, List.of(card), List.of());
+            } catch (com.easymall.exception.BusinessException rejected) {
+                return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
+            }
+        });
+    }
 
     private static boolean mentionsSingleOrder(String question) {
         // 仅在判定提示语时统一全角字符，保留用户原文和工具参数。find 允许换行或重复粘贴。

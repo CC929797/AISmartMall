@@ -11,6 +11,22 @@ import java.util.List;
  */
 public interface OrderInfoMapper<T,P> extends BaseMapper<T,P> {
 
+    /** 候选列表以主订单为单位分页，禁止先截断明细再推算整组影响范围。 */
+    default List<T> cancelCandidates(String owner, String orderId) {
+        // 与下单时写入 payment_expires_at 的 Date 使用相同 JDBC 时区，避免 MySQL 会话 NOW() 时差。
+        return selectCancelCandidates(owner, orderId, new Date());
+    }
+
+    /** 先对主订单限量，再关联明细，保证多件商品不会消耗多笔候选名额。 */
+    List<T> selectCancelCandidates(@Param("owner") String owner, @Param("orderId") String orderId,
+                                   @Param("now") Date now);
+
+    /** 根据服务端解析的支付组取全部主订单及明细。关单事务内使用当前读防止看到旧版本。 */
+    List<T> cancellationGroup(@Param("payment") String payment, @Param("locked") boolean locked);
+
+    /** 在关单事务内记录本动作确实取得了这次取消权；其它渠道取消同一订单不能冒充本次成功。 */
+    int bindCancellation(@Param("a") com.easymall.action.AiActionRequest action);
+
     /** 聊天单笔订单查询。用户和主订单号必须同时存在，禁止复用后台动态筛选的可选归属条件。 */
     T selectOwnedSummary(@Param("owner") String owner, @Param("orderId") String orderId,
                          @Param("start") java.time.LocalDate start, @Param("end") java.time.LocalDate end,

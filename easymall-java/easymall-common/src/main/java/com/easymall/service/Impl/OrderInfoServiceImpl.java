@@ -6,6 +6,9 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.easymall.commonent.RedisComponent;
+import com.easymall.action.ActionSnapshot;
+import com.easymall.action.AiActionRequest;
+import com.easymall.action.LocalCancellationExecutor;
 import com.easymall.commonent.SpringContext;
 import com.easymall.entity.config.AppConfig;
 import com.easymall.entity.dto.*;
@@ -440,7 +443,26 @@ public class OrderInfoServiceImpl implements OrderInfoService {
 		if (order == null || (userId != null && !userId.equals(order.getUserId()))) {
 			throw new BusinessException("订单不存在");
 		}
-		CloseAttempt attempt = orderRequestService.inBusinessTransaction(() -> claimClose(order, target, onlyDue));
+		return closeGroup(order, target, onlyDue, null, null);
+	}
+
+	/**
+	 * 确认卡的目标固定为支付单号。重新从快照中第一笔主订单定位支付组，防止订单已经改组。
+	 * 外部支付调用仍放在两个短事务之间，保持普通订单页和自动关单原有的事务边界。
+	 */
+	@Override
+	@Transactional(propagation = Propagation.NOT_SUPPORTED)
+	public OrderStatusEnum cancelConfirmed(AiActionRequest action, ActionSnapshot snapshot) {
+		var order = orderInfoMapper.selectByOrderId(snapshot.items().getFirst().orderId());
+		if (order == null || !action.ownerId().equals(order.getUserId())
+				|| !action.targetId().equals(order.getPayOrderId())) throw new LocalCancellationExecutor.ChangedBeforeClose();
+		return closeGroup(order, OrderStatusEnum.CANCELLED, false, action, snapshot);
+	}
+
+	/** 共用原有渠道关单、实付查证、释放库存及可靠任务，AI 不直接更新库存。 */
+	private OrderStatusEnum closeGroup(OrderInfo order, OrderStatusEnum target, boolean onlyDue,
+									   AiActionRequest action, ActionSnapshot snapshot) {
+		CloseAttempt attempt = orderRequestService.inBusinessTransaction(() -> claimClose(order, target, onlyDue, action, snapshot));
 		// 如果未成功领取关单权，则返回当前状态
 		if (!attempt.claimed()) {
 			return attempt.status();
@@ -486,9 +508,19 @@ public class OrderInfoServiceImpl implements OrderInfoService {
 	/**
 	 * 行锁内领取整组关单权，其他请求只读当前状态。进程退出后，到期的记录可被其他实例接管。
 	 */
-	private CloseAttempt claimClose(OrderInfo order, OrderStatusEnum target, boolean onlyDue) {
+	private CloseAttempt claimClose(OrderInfo order, OrderStatusEnum target, boolean onlyDue,
+									AiActionRequest action, ActionSnapshot snapshot) {
 		//校验同一支付订单中的所有主订单是否属于同一用户和渠道
 		List<OrderInfo> group = lockPaymentGroup(order.getPayOrderId());
+		// 必须持有和支付回调相同的主单锁后再校验。此时支付已成功、范围变化、其它动作已领取，
+		// 都不能继续关单。关联记录和下方订单状态更新同事务提交，任一步失败一起回滚。
+		if (action != null) {
+			var latest = orderInfoMapper.cancellationGroup(action.targetId(), true);
+			if (!snapshot.equals(LocalCancellationExecutor.snapshot(action.ownerId(), action.targetId(), latest))
+					|| orderInfoMapper.bindCancellation(action) != 1) {
+				throw new LocalCancellationExecutor.ChangedBeforeClose();
+			}
+		}
 		//校验所有主订单的状态
 		OrderStatusEnum current = OrderStatusEnum.getByStatus(group.getFirst().getOrderStatus());
 		if (current == OrderStatusEnum.CANCELLED || current == OrderStatusEnum.CLOSED) {

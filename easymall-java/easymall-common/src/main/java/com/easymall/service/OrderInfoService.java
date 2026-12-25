@@ -90,6 +90,10 @@ public interface OrderInfoService {
 	 */
     OrderStatusEnum cancelOrder(String userId, String orderId, OrderStatusEnum orderStatusEnum);
 
+    /** 仅接收已确认的后端动作；执行时必须在原关单事务中再次核对整组商品和金额。 */
+    OrderStatusEnum cancelConfirmed(com.easymall.action.AiActionRequest action,
+                                    com.easymall.action.ActionSnapshot snapshot);
+
     /**
 	 * 按数据库中持久化的截止及查证时间推进超时关单和未决取消。
 	 */

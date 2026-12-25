@@ -8,6 +8,8 @@ public enum UserIntentEnum {
     /** 聊天消息中的实时 SKU 比较卡，正文为结构化数据。 */
     PRODUCT_COMPARISON("product_comparison", "商品比较"),
     QUERY_ORDER("query_order", "订单查询"),
+    /** 待付款取消的候选或动作引用。聊天完成只代表已展示卡片，不代表订单取消成功。 */
+    CANCEL_PROPOSAL("cancel_proposal", "取消订单确认"),
     // 已核验的政策正文及来源快照，沿用业务卡片协议，不进入历史知识依据。
     FAQ("faq", "政策问答"),
     CHAT("chat", "普通聊天");

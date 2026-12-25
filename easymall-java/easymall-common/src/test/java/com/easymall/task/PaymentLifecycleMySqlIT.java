@@ -102,7 +102,7 @@ class PaymentLifecycleMySqlIT {
         assertThat(fixture.service.cancelOrder(fixture.user, order.getOrderId(), OrderStatusEnum.CANCELLED))
                 .isEqualTo(OrderStatusEnum.CANCEL_PENDING);
         assertThat(fixture.stock()).isEqualTo(3);
-        fixture.db.jdbc.update("update order_info set payment_close_check_at=UTC_TIMESTAMP(3) where pay_order_id=?", order.getPayOrderId());
+        makeCloseDue(order);
         fixture.service.reconcilePaymentClosures();
         assertThat(status(order)).isEqualTo(4);
         assertThat(fixture.stock()).isEqualTo(5);
@@ -258,7 +258,9 @@ class PaymentLifecycleMySqlIT {
     }
 
     private void makeCloseDue(PayInfoDTO order) {
-        fixture.db.jdbc.update("update order_info set payment_close_check_at=UTC_TIMESTAMP(3) where pay_order_id=?",
+        // 隔离库保留历次合成订单，生产扫描按最早到期取 8 组。把本用例的查证时间排在历史积压之前，
+        // 保证调用真实扫描时能处理到本单，不删除旧记录，也不放宽生产批量上限和原断言。
+        fixture.db.jdbc.update("update order_info set payment_close_check_at='2001-01-01 00:00:00' where pay_order_id=?",
                 order.getPayOrderId());
     }
 

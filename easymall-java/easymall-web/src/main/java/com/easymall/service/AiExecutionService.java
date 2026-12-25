@@ -250,6 +250,8 @@ public class AiExecutionService {
                     && ("product_search".equals(bizType) || "query_order".equals(bizType)
                     // FAQ 来源与正文作为一个已核验的快照，实时推送和历史读取复用相同结构。
                     || UserIntentEnum.FAQ.getKey().equals(bizType)
+                    // 候选与提案沿用实时卡协议，执行结果另从本人动作接口读取。
+                    || UserIntentEnum.CANCEL_PROPOSAL.getKey().equals(bizType)
                     || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {

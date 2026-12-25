@@ -107,6 +107,8 @@ public class AiHistoryContext {
                 // 历史页面保留来源快照，模型只知道曾回答过，避免政策更新后重复沿用旧原文。
                 case FAQ -> "已回答过商城规则问题，再次咨询时请重新查询当前政策。";
                 case QUERY_ORDER -> references(round.ids(), ownedOrders, "可引用订单ID");
+                // 不能把候选、动作编号或未确认的提案交给模型作为已取消的证据。
+                case CANCEL_PROPOSAL -> "曾展示取消订单卡片，是否执行请查看卡片实时结果。";
                 default -> round.answer();
             };
             if (round.question() == null || round.question().isBlank() || reply == null || reply.isBlank()) {
@@ -197,6 +199,8 @@ public class AiHistoryContext {
                 type = UserIntentEnum.PRODUCT_COMPARISON;
             } else if (UserIntentEnum.FAQ.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.FAQ;
+            } else if (UserIntentEnum.CANCEL_PROPOSAL.getKey().equals(message.getBizType())) {
+                type = UserIntentEnum.CANCEL_PROPOSAL;
             } else if (UserIntentEnum.QUERY_ORDER.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.QUERY_ORDER;
             }

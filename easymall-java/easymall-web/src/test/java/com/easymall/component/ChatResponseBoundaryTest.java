@@ -1930,6 +1930,34 @@ class ChatResponseBoundaryTest {
     }
 
     @Test
+    void cancelIntentOnlyReturnsProposalAndNeverCallsOrderService() {
+        // 真实聊天路由配合模拟的意图响应：提案创建即结束，不把执行权或支付组交给模型。
+        var resolver = mock(com.easymall.service.OrderCancellationService.class);
+        ReflectionTestUtils.setField(component, "cancellation", resolver);
+        message.setUserMessage("帮我取消订单 A1");
+        when(call.content()).thenReturn("{\"intent\":\"CANCEL_ORDER\",\"orderId\":\"A1\"}");
+        when(resolver.prepare(message, "A1")).thenReturn(
+                new com.easymall.service.OrderCancellationService.Card("proposal-id", List.of()));
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("cancel_proposal");
+        assertThat(answer.text()).contains("proposal-id").doesNotContain("ownerId","businessRequestId");
+        verify(execution).requireCaller(message.getUserId(),123);
+        verifyNoInteractions(orders);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"怎么取消订单 A1", "不要取消订单 A1", "帮我取消订单 A123", "帮我取消订单 B2", "取消退款 A1"})
+    void wrongModelTargetOrQuestionCannotSelectOrder(String question) {
+        // 即使模型坚持返回 A1，也不能选中不同编号、长编号前缀或咨询里的目标。
+        var resolver = mock(com.easymall.service.OrderCancellationService.class);
+        ReflectionTestUtils.setField(component, "cancellation", resolver);
+        message.setUserMessage(question);
+        when(call.content()).thenReturn("{\"intent\":\"CANCEL_ORDER\",\"orderId\":\"A1\"}");
+        assertThat(component.answer(message, execution, ignored -> {}).block().bizType()).isEqualTo("chat");
+        verifyNoInteractions(resolver, orders);
+    }
+
+    @Test
     void explicitOrderUsesOnlyTheAcceptedIdentityAndNeverFallsBackOnRemoteFailure() {
         // 用户原话中声称的身份不能取代受理时的登录用户。空结果不记入历史引用，网络故障不得绕回本地。
         var remote = mock(McpReadClient.class);

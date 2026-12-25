@@ -53,7 +53,9 @@ public final class AiActionService {
         }
     }
 
-    /** 前端只拿到本人已核验的卡片内容和状态，内部标识、异常详情与审计不进入会话。 */
+    /**
+     * 前端只拿到本人已核验的卡片内容和状态，内部标识、异常详情与审计不进入会话。
+     */
     public record View(String actionId, AiActionType type, AiActionStatus status, Instant expiresAt,
                        ActionSnapshot snapshot, String result) {}
 
@@ -92,6 +94,7 @@ public final class AiActionService {
                 throw new BusinessException("无法创建或替换确认提案");
             }
             if (id.equals(saved.actionId())) audit(saved, null, "SYSTEM", "CREATE");
+
             return view(current(owner, saved.actionId()));
         });
     }
@@ -109,6 +112,7 @@ public final class AiActionService {
     public View cancel(String owner, String id) {
         return tx.execute(transaction -> {
             var a = current(owner, id);
+            // 取消动作
             return view(a.status() == PENDING_CONFIRMATION
                     ? change(a, CANCELLED, "CANCELLED", null, "USER", "CANCEL_PROPOSAL") : a);
         });
@@ -119,16 +123,26 @@ public final class AiActionService {
      */
     private record Claim(AiActionRequest action, boolean execute) {}
 
+    /**
+     * 确认动作归属用户并检查快照，不能仅依赖前端传入的快照，防止重放攻击。
+     * @param owner 用户Id
+     * @param id 动作Id
+     * @return 动作视图
+     */
     public View confirm(String owner, String id) {
         Claim claim = tx.execute(transaction -> {
             var a = current(owner, id);
-            if (a.status() != PENDING_CONFIRMATION) return new Claim(a, false);
+            // 检查动作状态
+            if (a.status() != PENDING_CONFIRMATION) {
+                return new Claim(a, false);
+            }
             var executor = handlers.get(a.actionType());
             var snapshot = decode(a);
             if (snapshot == null || executor == null || !executor.allowed(owner, a.targetId(), snapshot)) {
                 // 复核不通过时废弃旧提案，不能修补原快照后代替用户再次确认。
                 return new Claim(change(a, FAILED, "RECONFIRM_REQUIRED", null, "USER", "VALIDATE"), false);
             }
+            // 确认动作归属用户
             var claimed = change(a, EXECUTING, "EXECUTING", null, "USER", executor.toolName());
             return new Claim(claimed, claimed.status() == EXECUTING);
         });
@@ -189,8 +203,12 @@ public final class AiActionService {
      */
     private AiActionRequest current(String owner, String id) {
         requireOwner(owner);
+        // 根据用户Id和动作Id加锁查询动作信息
         var a = aiActionMapper.lock(owner, id);
-        if (a == null || !owner.equals(a.ownerId())) throw new BusinessException("操作不存在或不可访问");
+        if (a == null || !owner.equals(a.ownerId())) {
+            throw new BusinessException("操作不存在或不可访问");
+        }
+        // 如果动作状态为待确认且已过期，则将状态更新为 EXPIRED
         if (a.status() == PENDING_CONFIRMATION && aiActionMapper.expired(id)) {
             return change(a, EXPIRED, "EXPIRED", null, "SYSTEM", "EXPIRE");
         }
@@ -206,7 +224,10 @@ public final class AiActionService {
      */
     private AiActionRequest change(AiActionRequest a, AiActionStatus next, String code, String businessId,
                                    String actor, String tool) {
-        if (!a.status().accepts(next)) throw new IllegalStateException("非法动作状态迁移");
+        if (!a.status().accepts(next)) {
+            throw new IllegalStateException("非法动作状态迁移");
+        }
+        // 更新动作状态,如果更新失败则检查是否过期，更新一定只有1条记录
         if (aiActionMapper.change(a, next, code, businessId) != 1) {
             if (a.status() == PENDING_CONFIRMATION && next != EXPIRED && aiActionMapper.expired(a.actionId())) {
                 return change(a, EXPIRED, "EXPIRED", null, "SYSTEM", "EXPIRE");
@@ -214,6 +235,7 @@ public final class AiActionService {
             throw new BusinessException("动作已更新，请刷新");
         }
         audit(a, a.status(), actor, tool);
+        // 重新获取动作信息
         return aiActionMapper.lock(a.ownerId(), a.actionId());
     }
 
@@ -221,7 +243,9 @@ public final class AiActionService {
      * 审计写入失败必须回滚本次状态迁移。
      */
     private void audit(AiActionRequest a, AiActionStatus before, String actor, String tool) {
-        if (aiActionMapper.audit(a.actionId(), before, actor, tool) != 1) throw new IllegalStateException("动作审计失败");
+        if (aiActionMapper.audit(a.actionId(), before, actor, tool) != 1) {
+            throw new IllegalStateException("动作审计失败");
+        }
     }
 
     private static View view(AiActionRequest a) {
