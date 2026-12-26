@@ -156,8 +156,11 @@ public final class AiActionService {
      * 查证只使用原业务号，不会在进程恢复、网络重试或重复确认时重新提交。
      */
     private View resolve(AiActionRequest action, boolean lookup) {
+        // 执行动作
         var executor = handlers.get(action.actionType());
-        if (executor == null) throw new BusinessException("动作执行器未启用");
+        if (executor == null) {
+            throw new BusinessException("动作执行器未启用");
+        }
         var snapshot = decode(action);
         ActionExecutor.Outcome outcome = null;
         try {

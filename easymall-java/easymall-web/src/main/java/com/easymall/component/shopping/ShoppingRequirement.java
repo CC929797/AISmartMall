@@ -23,29 +23,41 @@ import java.util.List;
  * @param preferLowerPrice 为 {@code true} 时按更低的 SKU 价格优先排序
  * @param clarification 预算冲突、商品指代不清或规格暂不支持时用于追问的文案。为空时可继续检索
  * @param verifiedWeightBelow 来自参照 SKU 的实测重量上限，单位为克，严格小于该值才算更轻
+ * @param keepSkuVariants 取消预算后继续展示同一商品的不同规格。只控制出卡粒度，不参与价格和库存判断。
+ *                        新导购及不含此字段的旧会话默认关闭，普通分类浏览仍然每个商品展示一款。
  */
 public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
                                   String category, String brand, String model, String referencedProductId,
                                   List<Measurement> measurements, List<Attribute> attributes, String purpose, List<String> preferences,
-                                  boolean preferLowerPrice, String clarification, BigDecimal verifiedWeightBelow) {
+                                  boolean preferLowerPrice, String clarification, BigDecimal verifiedWeightBelow,
+                                  boolean keepSkuVariants) {
     /** 初次导购没有相对重量参照，沿用已有的预算、用途和规格提取入口。 */
     public ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, boolean inStock,
                                String category, String brand, String model, String referencedProductId,
                                List<Measurement> measurements, List<Attribute> attributes, String purpose,
                                List<String> preferences, boolean preferLowerPrice, String clarification) {
         this(minPrice, maxPrice, inStock, category, brand, model, referencedProductId, measurements,
-                attributes, purpose, preferences, preferLowerPrice, clarification, null);
+                attributes, purpose, preferences, preferLowerPrice, clarification, null, false);
     }
 
     /** 在保留绝对预算、用途和规格的基础上，把相对条件一起交给 SKU 校验。 */
     ShoppingRequirement withRelativeLimits(BigDecimal maximum, boolean cheaper, BigDecimal weightBelow) {
         return new ShoppingRequirement(minPrice, maximum, inStock, category, brand, model, referencedProductId,
-                measurements, attributes, purpose, preferences, preferLowerPrice || cheaper, clarification, weightBelow);
+                measurements, attributes, purpose, preferences, preferLowerPrice || cheaper, clarification, weightBelow, keepSkuVariants);
     }
     /** 为只指定目录分类的问句构建需求。候选仍需通过在售状态与 SKU 数据校验。 */
     public static ShoppingRequirement forCategory(String category) {
+        return forCategory(category, false);
+    }
+
+    /** 只剩品类时仍优先查完整目录。展示多少种规格不应改变品类识别或缩小商品候选范围。 */
+    public boolean categoryOnly() {
+        return category != null && equals(forCategory(category, keepSkuVariants));
+    }
+
+    private static ShoppingRequirement forCategory(String category, boolean keepSkuVariants) {
         return new ShoppingRequirement(null, null, false, category, null, null, null,
-                List.of(), List.of(), null, List.of(), false, null);
+                List.of(), List.of(), null, List.of(), false, null, null, keepSkuVariants);
     }
 
     /**
@@ -57,12 +69,17 @@ public record ShoppingRequirement(BigDecimal minPrice, BigDecimal maxPrice, bool
      */
     ShoppingRequirement withCatalogAttribute(String category, Attribute attribute) {
         return new ShoppingRequirement(minPrice, maxPrice, inStock, category, brand, model, referencedProductId,
-                measurements, List.of(attribute), purpose, preferences, preferLowerPrice, clarification);
+                measurements, List.of(attribute), purpose, preferences, preferLowerPrice, clarification, verifiedWeightBelow, keepSkuVariants);
     }
 
-    /** 用户给出了价格边界，需要保留候选商品中符合预算的不同 SKU 供选择。 */
+    /** 只判断是否还有真实的价格上下限。取消价格后不能为了展示多个规格而虚构一个最高价。 */
     public boolean hasPriceConstraint() {
         return minPrice != null || maxPrice != null;
+    }
+
+    /** 预算筛选与取消预算后的重查共用这一展示规则。保留规格不代表可以跳过任何一项硬条件。 */
+    public boolean showSkuVariants() {
+        return hasPriceConstraint() || keepSkuVariants;
     }
 
     /**

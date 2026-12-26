@@ -352,13 +352,12 @@ public class ChatComponent {
         var intent = new IntentResult(Intent.PRODUCT_SEARCH, null, null, null, null, null);
         // 取消最后一个筛选条件后，「女装」应与新会话直接找女装走同一分类入口。
         // 上轮 3XL 可能只剩一件商品，不能用它代替整个分类。用完整需求比较，防止跳过仍有效的预算、库存或用途。
-        boolean categoryOnly = requirement.category() != null
-                && requirement.equals(ShoppingRequirement.forCategory(requirement.category()));
+        boolean categoryOnly = requirement.categoryOnly();
         // 分类存在但无可售商品时保留空卡片。目录不认识这个商品词时，才按配置交给 vector 或 hybrid 召回。
         Mono<Answer> result;
         if (categoryOnly || !requirement.attributes().isEmpty()) {
             result = stages.blocking(message, execution, Phase.QUERY, () -> call("PRODUCT_LOOKUP_FAILED",
-                            () -> categoryOnly ? browseCatalog(requirement.category()) : browseCatalogSkus(requirement, recallText)))
+                            () -> categoryOnly ? browseCatalog(requirement) : browseCatalogSkus(requirement, recallText)))
                     .flatMap(answer -> answer.map(Mono::just).orElseGet(() ->
                             searchByMode(message, execution, intent, followUp, requirement)));
         } else {
@@ -433,11 +432,12 @@ public class ChatComponent {
      * 只有完整分类名命中目录才直接返回商品。分类存在但暂无可售结果时返回空卡片。
      * 目录候选仍经过发布状态和 SKU 校验，已通过校验的分类结果直接用于展示。
      */
-    private Optional<Answer> browseCatalog(String category) {
+    private Optional<Answer> browseCatalog(ShoppingRequirement requirement) {
+        String category = requirement.category();
         return productFacts.catalogCandidateIds(category).map(ids -> {
             List<String> published = ragDataTask.publishedProductReferences(ids);
-            var requirement = ShoppingRequirement.forCategory(category);
-            List<RecommendationResult> cards = productFacts.match(published, requirement)
+            // 继续使用本轮需求，避免取消最后一个价格条件后丢失“展开规格”的展示选择。
+            List<RecommendationResult> cards = matchProductCards(published, requirement)
                     .stream().map(ProductMatch::card).toList();
 
             return productAnswer(cards, Query.of(requirement, null, category));
@@ -465,7 +465,7 @@ public class ChatComponent {
                     .orElseGet(() -> productAnswer(List.of(), Query.of(skuPhrase.constraints(), skuPhrase, question))));
         }
         // 尝试分类查询
-        Optional<Answer> catalog = category == null ? Optional.empty() : browseCatalog(category);
+        Optional<Answer> catalog = category == null ? Optional.empty() : browseCatalog(ShoppingRequirement.forCategory(category));
         if (catalog.isPresent()) {
             // 目录里存在这个分类就已经给出了答案，分类无可售商品时也会返回装有空卡片的 Answer。
             return catalog;
@@ -758,11 +758,11 @@ public class ChatComponent {
     }
 
     /**
-     * 向量模式按预算展示通过全部硬条件的各条 SKU，其他请求仍每件商品取一条规格。
+     * 向量、目录及同款重查共用同一条规则。取消预算后重读所有符合剩余条件的规格，
+     * 不限于上轮展示过的 SKU。普通分类浏览继续优先展示不同商品。
      */
     private List<ProductMatch> matchProductCards(List<String> candidateIds, ShoppingRequirement requirement) {
-        // 按预算匹配 SKU
-        return requirement.hasPriceConstraint() ? productFacts.matchSkus(candidateIds, requirement)
+        return requirement.showSkuVariants() ? productFacts.matchSkus(candidateIds, requirement)
                 : productFacts.match(candidateIds, requirement);
     }
 

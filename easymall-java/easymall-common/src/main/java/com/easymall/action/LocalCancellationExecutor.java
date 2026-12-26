@@ -93,6 +93,7 @@ public final class LocalCancellationExecutor implements ActionExecutor {
     @Override
     public Outcome execute(AiActionRequest action, ActionSnapshot snapshot) {
         try {
+            // 提交关单
             return outcome(service.cancelConfirmed(action, snapshot));
         } catch (ChangedBeforeClose conflict) {
             // 只有明确在提交关单前拒绝才算失败。渠道超时等异常继续交给工作流按 UNKNOWN 处理。

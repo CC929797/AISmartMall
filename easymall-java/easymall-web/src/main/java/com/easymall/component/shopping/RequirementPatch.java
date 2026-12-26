@@ -103,6 +103,10 @@ public record RequirementPatch(Mode mode, ShoppingRequirement values, Set<String
     public Query apply(Query old, String sameProductId) {
         var base = old.requirement();
         boolean clearPrice = removed.contains("预算") || removed.contains("价格");
+        // 取消预算只放开价格边界。用户仍在比较同一批商品的规格，不能因为最高价变成 null 就只剩默认款。
+        // 保留这个展示选择供「按原条件重新找」使用。新导购由提取器另建需求，不会继承上一类商品的展示方式。
+        boolean keepSkuVariants = base.keepSkuVariants() || clearPrice
+                || removed.contains("预算上限") || removed.contains("预算下限");
         BigDecimal min = clearPrice || removed.contains("预算下限") ? null : first(values.minPrice(), base.minPrice());
         BigDecimal max = clearPrice || removed.contains("预算上限") ? null : first(values.maxPrice(), base.maxPrice());
         // 追加价格条件时取交集，只有明确更改预算才可以放宽原来的边界。
@@ -127,7 +131,7 @@ public record RequirementPatch(Mode mode, ShoppingRequirement values, Set<String
                 Stream.concat(measurements, values.measurements().stream()).distinct().toList(),
                 Stream.concat(attributes, values.attributes().stream()).distinct().toList(),
                 removed.contains("用途") ? null : first(values.purpose(), base.purpose()), mergePreferences(base),
-                base.preferLowerPrice() || values.preferLowerPrice(), clarification);
+                base.preferLowerPrice() || values.preferLowerPrice(), clarification, null, keepSkuVariants);
         CatalogSkuPhrase phrase = updatePhrase(old.phrase(), updated);
         return new Query(updated, phrase, old.recallText(),
                 clearPrice || removed.contains("预算上限") || values.hasPriceConstraint() ? null : old.cheaperThan(),

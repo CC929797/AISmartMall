@@ -628,6 +628,64 @@ class ChatResponseBoundaryTest {
         assertThat(noSize.phrase().terms()).isEqualTo(updated.phrase().terms());
     }
 
+    /** test23-B：取消价格只移除价格边界，不能把一个商品的多条可售规格重新合并成默认款。 */
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void clearingPriceKeepsFiveDistinctInStockVariants(RetrievalMode mode) throws Exception {
+        shoppingSearch.setRetrievalMode(mode);
+        // 即使召回排名每件商品只有一个名额，最终展示仍应从已核验的 SKU 补齐五张卡片。
+        shoppingSearch.setSkuPerProduct(1);
+        prepareCatalogRod();
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("ROD"));
+        retrieved("ROD");
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+        var first = shoppingTurn("帮我找20元以内有货的鱼竿", null);
+        assertThat(first.shoppingState().latest().positions()).hasSize(2);
+        // 老会话没有新增的展示字段。先去掉该字段再反序列化，确认部署前保存的需求仍能直接追问。
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        var legacy = mapper.valueToTree(first.shoppingState());
+        ((com.fasterxml.jackson.databind.node.ObjectNode) legacy.at("/query/requirement")).remove("keepSkuVariants");
+        var released = shoppingTurn("取消价格限制", mapper.treeToValue(legacy, ShoppingSessionState.class));
+        var state = released.shoppingState();
+        assertThat(state.query().effectiveRequirement().hasPriceConstraint()).isFalse();
+        assertThat(state.query().effectiveRequirement().inStock()).isTrue();
+        assertThat(state.latest().positions()).hasSize(5).doesNotHaveDuplicates();
+        assertThat(released.text()).contains("ROD36", "ROD39", "ROD45", "ROD48", "ROD27")
+                .doesNotContain("ROD_SOLD_OUT");
+
+        // 模拟会话保存后再读取，验证重查、序号定位和重新收紧预算都沿用同一份有效条件。
+        var saved = mapper.readValue(mapper.writeValueAsString(state), ShoppingSessionState.class);
+        var again = shoppingTurn("按原条件重新找", saved);
+        assertThat(again.shoppingState().latest().positions()).isEqualTo(state.latest().positions());
+        assertThat(shoppingTurn("最新一批第五款", saved).text()).contains(state.latest().positions().get(4).skuHash());
+        var narrow = shoppingTurn("预算改到20元以内", saved);
+        assertThat(narrow.shoppingState().latest().positions()).isEqualTo(first.shoppingState().latest().positions());
+
+        // 取消上限后重新加长度约束，不能把同款的其他长度一并返回。
+        var specific = shoppingTurn("3.6米的", saved);
+        assertThat(specific.shoppingState().latest().positions()).containsExactly(
+                new ShoppingSessionState.SkuReference("ROD", "ROD36"));
+    }
+
+    /** test23-B 的第二次尝试：先重新发起普通导购，接着明确要求不限价，也应允许展开可选规格。 */
+    @ParameterizedTest
+    @EnumSource(RetrievalMode.class)
+    void explicitPriceRemovalCanExpandAnOrdinaryProductResult(RetrievalMode mode) {
+        shoppingSearch.setRetrievalMode(mode);
+        prepareCatalogRod();
+        // 向量模式下普通导购还会请模型选择商品 ID。模型只选商品，不能替代 SKU 事实校验。
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}", "[{\"productId\":\"ROD\"}]");
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("ROD"));
+        retrieved("ROD");
+        when(rag.publishedProductReferences(List.of("ROD"))).thenReturn(List.of("ROD"));
+        var ordinary = shoppingTurn("我想要鱼竿", null);
+        assertThat(ordinary.shoppingState().latest().positions()).hasSize(1);
+        var expanded = shoppingTurn("取消价格限制", ordinary.shoppingState());
+        assertThat(expanded.shoppingState().latest().positions()).hasSize(5).doesNotHaveDuplicates();
+        assertThat(expanded.bizData()).isEqualTo("[\"ROD\"]");
+    }
+
     /** test21 先看旧批次再看最新批次。查看动作只能改变选中项，后续比较仍按两批最初的顺序取值。 */
     @ParameterizedTest
     @EnumSource(RetrievalMode.class)
@@ -698,6 +756,9 @@ class ChatResponseBoundaryTest {
         var category = shoppingTurn("我想要女装", null);
         for (String cancel : List.of("取消尺码限制", "取消尺寸限制")) {
             var all = shoppingTurn(cancel, one.shoppingState());
+            // 取消尺码与取消价格的语义不同。女装目录仍然是三件不同商品，不可用一件衣服的多个尺码占位。
+            assertThat(all.shoppingState().latest().positions()).extracting(ShoppingSessionState.SkuReference::productId)
+                    .containsExactlyInAnyOrder("W1", "W2", "W3");
             assertThat(all.bizData()).isEqualTo(category.bizData()).contains("W1", "W2", "W3").doesNotContain("M1");
             assertThat(all.shoppingState().query().requirement()).isEqualTo(category.shoppingState().query().requirement());
             var again = shoppingTurn("尺码改为L", all.shoppingState());
@@ -1933,7 +1994,8 @@ class ChatResponseBoundaryTest {
     void cancelIntentOnlyReturnsProposalAndNeverCallsOrderService() {
         // 真实聊天路由配合模拟的意图响应：提案创建即结束，不把执行权或支付组交给模型。
         var resolver = mock(com.easymall.service.OrderCancellationService.class);
-        ReflectionTestUtils.setField(component, "cancellation", resolver);
+        // 通过类型注入唯一的取消提案服务，避免私有字段改名使测试在进入聊天路由前失败。
+        ReflectionTestUtils.setField(component, null, resolver, com.easymall.service.OrderCancellationService.class);
         message.setUserMessage("帮我取消订单 A1");
         when(call.content()).thenReturn("{\"intent\":\"CANCEL_ORDER\",\"orderId\":\"A1\"}");
         when(resolver.prepare(message, "A1")).thenReturn(
@@ -1950,7 +2012,8 @@ class ChatResponseBoundaryTest {
     void wrongModelTargetOrQuestionCannotSelectOrder(String question) {
         // 即使模型坚持返回 A1，也不能选中不同编号、长编号前缀或咨询里的目标。
         var resolver = mock(com.easymall.service.OrderCancellationService.class);
-        ReflectionTestUtils.setField(component, "cancellation", resolver);
+        // 与正常取消场景使用同一服务类型，保留后续“不能触发提案”的交互断言。
+        ReflectionTestUtils.setField(component, null, resolver, com.easymall.service.OrderCancellationService.class);
         message.setUserMessage(question);
         when(call.content()).thenReturn("{\"intent\":\"CANCEL_ORDER\",\"orderId\":\"A1\"}");
         assertThat(component.answer(message, execution, ignored -> {}).block().bizType()).isEqualTo("chat");

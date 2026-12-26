@@ -163,15 +163,13 @@ public class ProductSearchService {
         List<SkuKey> fused = fuse(keyword, vector, shoppingSearchProperties.getRrfConstant());
         // 将融合后的 SkuKey 列表转换为 ProductMatch 列表
         List<ProductMatch> ranked = new ArrayList<>(fused.stream().map(bySku::get).toList());
-        //判断是否有限制价格
-        if (requirement.hasPriceConstraint()) {
-            // 每路的 SKU 配额只用于 RRF。保留融合结果的顺序，再补入同样通过校验的预算内规格。
-            // 例如召回只命中了 3.6 米鱼竿，也可补上该候选商品有货且同样低于 20 元的 3.9 米 SKU。
+        // 每路的 SKU 配额只用于 RRF。预算放开后，之前因超价被排除的规格也可以通过本轮校验。
+        // 保留融合顺序，按商品和规格联合去重，再补入其他合格 SKU。最终五张卡片的上限仍由聊天层控制。
+        if (requirement.showSkuVariants()) {
             Set<SkuKey> rankedSkus = new LinkedHashSet<>(fused);
-            // 补入同样通过校验的预算内规格
             checked.stream().filter(match -> rankedSkus.add(SkuKey.of(match))).forEach(ranked::add);
         } else {
-            // 如果没有限制价格，获取到所有融合后的商品 ID 列表
+            // 普通商品浏览仅补充未在融合结果中出现的历史商品。
             Set<String> scoredProducts = fused.stream().map(SkuKey::productId).collect(Collectors.toSet());
             // 历史商品仍可补全候选。普通推荐每件商品取一条合格 SKU。
             for (String id : prior) {
@@ -188,7 +186,7 @@ public class ProductSearchService {
                     .stream().filter(id -> !candidateIds.contains(id)).toList();
             // 明确的商城分类可以补充候选。新候选走与上面相同的发布状态和 SKU 校验。
             List<String> publishedCatalog = ragDataTask.publishedProductReferences(catalog);
-            ranked.addAll(requirement.hasPriceConstraint() ? productFactService.matchSkus(publishedCatalog, requirement)
+            ranked.addAll(requirement.showSkuVariants() ? productFactService.matchSkus(publishedCatalog, requirement)
                     : productFactService.match(publishedCatalog, requirement));
         }
         // 过滤掉没有召回的商品 ID 列表
@@ -264,9 +262,8 @@ public class ProductSearchService {
             // 用户明确要求按价格排序时，按通过 SKU 校验的实价走升序。
             selected = selected.sorted(Comparator.comparing(match -> match.card().price()));
         }
-        // 如果有限制价格，则返回所有召回结果
-        if (requirement.hasPriceConstraint()) {
-            // 这些卡片已按商品 ID 和 SKU 标识去重。预算查询允许同一商品的不同规格各自出卡。
+        // 与上面的规格补全使用同一个判断，防止已按 SKU 去重的结果又被商品 ID 合并。
+        if (requirement.showSkuVariants()) {
             return selected.map(ProductMatch::card).toList();
         }
         var uniqueProducts = new LinkedHashMap<String, RecommendationResult>();
