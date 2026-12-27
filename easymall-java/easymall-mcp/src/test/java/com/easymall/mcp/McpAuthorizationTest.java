@@ -51,6 +51,29 @@ class McpAuthorizationTest {
     }
 
     @Test
+    void actionContextCannotBeReplacedWithReadIdentityOrChangedArguments() {
+        // 即使 SDK 接受到请求，动作号、具体工具和参数白名单仍要与过滤器核销结果完全一致。
+        String id = java.util.UUID.randomUUID().toString();
+        var cancel = new McpActionCall(McpActionCall.Operation.CANCEL, id);
+        var grant = new McpActionCall.Grant("A", "P1", java.util.UUID.randomUUID().toString(), "a".repeat(64));
+        var verified = new VerifiedActionContext(cancel, grant);
+        var context = VerifiedMcpContext.extract(Map.of(VerifiedActionContext.KEY, verified));
+        var request = new McpSchema.CallToolRequest(cancel.operation().tool(), Map.of("actionId", id));
+        assertThat(VerifiedActionContext.require(context, request)).isEqualTo(verified);
+        var read = new VerifiedMcpContext("A", ORDER);
+        assertThatThrownBy(() -> VerifiedActionContext.require(
+                VerifiedMcpContext.extract(Map.of(VerifiedMcpContext.KEY, read)), request)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> VerifiedActionContext.require(context, new McpSchema.CallToolRequest(
+                McpActionCall.Operation.LOOKUP.tool(), request.arguments()))).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> VerifiedActionContext.require(context, new McpSchema.CallToolRequest(
+                request.name(), Map.of("actionId", java.util.UUID.randomUUID().toString())))).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> McpActionCall.from(request.name(), Map.of("actionId", id, "ownerId", "B")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(VerifiedMcpContext.extract(Map.of(VerifiedActionContext.KEY, verified, VerifiedMcpContext.KEY, read)))
+                .isSameAs(McpTransportContext.EMPTY);
+    }
+
+    @Test
     void invalidIdentitiesAndWriteToolsNeverReachRedis() {
         var redis = mock(StringRedisTemplate.class);
         var tickets = new McpCallTicketService(redis, Duration.ofSeconds(30));

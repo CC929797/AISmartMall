@@ -1,5 +1,8 @@
 package com.easymall.refund;
 
+import com.easymall.action.ActionSnapshot;
+import com.easymall.action.AiActionRequest;
+
 import com.easymall.commonent.SpringContext;
 import com.easymall.entity.enums.LogisticsStatusEnum;
 import com.easymall.entity.enums.OrderItemStatusEnum;
@@ -104,7 +107,7 @@ public class RefundService {
         Reservation reservation;
         try {
             // execute 返回时事务 A 已提交，占用结果、渠道退款号和金额均已保存。
-            reservation = transaction.execute(status -> reserve(userId, itemId, requestId, refundId));
+            reservation = transaction.execute(status -> reserve(userId, itemId, requestId, refundId, null, null));
         } catch (DuplicateKeyException duplicate) {
             // 并发撞到唯一键时，失败事务已回滚。另开事务查找已提交的原请求。
             RefundRequest request = transaction.execute(status -> requests.findByRequest(userId, requestId));
@@ -121,21 +124,55 @@ public class RefundService {
     }
 
     /**
+     * AI 入口使用创建提案时生成、确认后保持不变的业务请求号。只有本事务成功占用明细并绑定退款单后，才会调用渠道。
+     * 普通退款接口可共享其他请求的结果，AI 则不能把另一张卡或订单页的退款记为本次操作的成功。
+     */
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    public RefundView applyConfirmed(AiActionRequest action, ActionSnapshot snapshot) {
+        // 开始退款流程
+        var reserved = transaction.execute(status -> reserve(action.ownerId(), action.targetId(),
+                action.businessRequestId(), StringTools.createPayOrderId(), action, snapshot));
+        // 获取持久化退款记录
+        var request = reserved.request();
+        // 在事务外执行渠道操作，再根据结果开启本地事务，退款完成并更新数据库返回商品数量和金额
+        return reserved.created() ? process(request, request.version(), false) : request.view();
+    }
+
+    /** 仅代表退款预留前的明确冲突。渠道超时、数据库异常都不能通过这个异常宣告失败。 */
+    public static final class ChangedBeforeRefund extends RuntimeException {}
+
+    /**
+     * 开始退款流程
      * 在事务 A 中校验并占用明细。同一事务提交明细状态和退款单，任一写入失败时一起回滚。
      */
-    private Reservation reserve(String userId, String itemId, String requestId, String refundId) {
+    private Reservation reserve(String userId, String itemId, String requestId, String refundId,
+                                AiActionRequest action, ActionSnapshot snapshot) {
         // 先定位明细所属主单。发货、确认收货和退款落库也会锁这条主单记录。
         OrderItem initial = items.selectByOrderItemId(itemId);
         if (initial == null) {
+            if (action != null) throw new ChangedBeforeRefund();
             throw new BusinessException("订单不存在");
         }
         //查询退款子订单的主订单
         OrderInfo order = orders.selectOrderForUpdate(initial.getOrderId());
         if (order == null || !userId.equals(order.getUserId())) {
+            if (action != null) throw new ChangedBeforeRefund();
             throw new BusinessException("订单不存在");
         }
         // 先按用户和请求号查历史结果，同一请求号重放时仍返回原结果，包括原请求已明确失败的情况。
         RefundRequest previous = requests.findByRequest(userId, requestId);
+        if (action != null) {
+            // 先持有主单锁，再锁定并重读指定明细，避免“用户看卡片”到“资金操作”之间发生变化。
+            // 若同一动作已被另一请求领取，交给上层按原绑定查证，不允许再次提交渠道。
+            if (previous != null) throw new ChangedBeforeRefund();
+            var lines = requests.refundableLines(userId, order.getOrderId(), itemId, true);
+            if (lines.size() != 1 || !lines.getFirst().snapshot().equals(snapshot)
+                    || requests.bindAction(action, refundId) != 1) {
+                throw new ChangedBeforeRefund();
+            }
+            // 锁内核对过的金额才是本次资金操作依据，不能继续使用等待主单锁之前的明细。
+            initial = items.selectByOrderItemId(itemId);
+        }
         if (previous != null) {
             requireSameItem(previous, itemId);
             return new Reservation(previous, false);
@@ -144,6 +181,7 @@ public class RefundService {
         RefundRequest active = requests.findActive(itemId);
         // 如果有处理中的退款，则共享同一笔退款。
         if (active != null) {
+            if (action != null) throw new ChangedBeforeRefund();
             return new Reservation(active, false);
         }
         // 检查订单状态是否允许退款
@@ -162,6 +200,7 @@ public class RefundService {
         }
         // CAS 条件更新。SET 写入 REFUNDING，WHERE 同时匹配明细 ID 和旧状态 NORMAL。
         if (items.updateByParam(itemStatus(REFUNDING), itemCondition(itemId, NORMAL)) != 1) {
+            if (action != null) throw new ChangedBeforeRefund();
             throw new BusinessException("该明细已退款或正在退款");
         }
         // 渠道退款号在建单时取商城退款单号。渠道按原支付单号和此退款号定位同一笔退款。

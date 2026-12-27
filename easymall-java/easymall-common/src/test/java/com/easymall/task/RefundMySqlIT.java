@@ -1,6 +1,11 @@
 package com.easymall.task;
 
 import com.easymall.entity.dto.PayOrderNotifyDTO;
+import com.easymall.action.*;
+import com.easymall.mappers.AiActionMapper;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import static com.easymall.action.AiActionStatus.*;
 import com.easymall.entity.dto.PostOrderDTO;
 import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.po.OrderInfo;
@@ -50,6 +55,14 @@ class RefundMySqlIT {
         if (fixture.db.jdbc.queryForObject("select count(*) from information_schema.tables where table_schema=database() and table_name='refund_request'", Integer.class) == 0) {
             var migration = fixture.db.envFile.getParent().getParent().getParent()
                     .resolve("easymall-java/db/migration/V20261114_01__refund_request.sql");
+            try (var connection = fixture.db.dataSource.getConnection()) {
+                ScriptUtils.executeSqlScript(connection, new FileSystemResource(migration));
+            }
+        }
+        // 单独执行本测试类也能在旧版隔离库补齐步骤 23 的动作表，不依赖取消订单测试的执行顺序。
+        if (fixture.db.jdbc.queryForObject("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema=database() AND table_name='ai_action_request'", Integer.class) == 0) {
+            var migration = fixture.db.envFile.getParent().getParent().getParent()
+                    .resolve("easymall-java/db/migration/V20261223_01__ai_action_request.sql");
             try (var connection = fixture.db.dataSource.getConnection()) {
                 ScriptUtils.executeSqlScript(connection, new FileSystemResource(migration));
             }
@@ -257,6 +270,114 @@ class RefundMySqlIT {
 
     private RefundView apply(String item) {
         return refunds.apply(fixture.user, item, UUID.randomUUID().toString());
+    }
+
+    /** 两种执行路径使用同一批断言。这里只替换 MCP 传输，真实 HTTP 和票据在 MCP 模块单独验证。 */
+    private AiActionService workflow(boolean remote, Runnable beforeDispatch) {
+        var mapper = fixture.session.getMapper(AiActionMapper.class);
+        var requests = fixture.session.getMapper(RefundRequestMapper.class);
+        var local = new LocalRefundExecutor(requests, refunds);
+        var server = new McpActionHandler(mapper, local);
+        ActionExecutor executor = remote ? McpActionExecutor.refund(requests, (action, call) -> {
+            beforeDispatch.run();
+            return server.handle(call, call.authorize(action));
+        }) : local;
+        return new AiActionService(mapper, new DataSourceTransactionManager(fixture.db.dataSource),
+                List.of(executor), java.time.Duration.ofMinutes(5));
+    }
+
+    /** 先按本人身份回源，再创建一条属于该会话的提案。未确认前不允许预留退款或调用渠道。 */
+    private AiActionService.View proposal(AiActionService service, String item) {
+        var requests = fixture.session.getMapper(RefundRequestMapper.class);
+        assertThat(requests.refundableLines("OTHER", null, item, false)).isEmpty();
+        var line = requests.refundableLines(fixture.user, null, item, false).getFirst();
+        String chat = UUID.randomUUID().toString();
+        fixture.db.jdbc.update("INSERT INTO agent_message(user_id,conversation_id,send_time,user_message) VALUES(?,?,NOW(),'帮我退款')", fixture.user, chat);
+        int msg = fixture.db.jdbc.queryForObject("SELECT message_id FROM agent_message WHERE conversation_id=?", Integer.class, chat);
+        var view = service.create(fixture.user, chat, msg, AiActionType.REFUND, item, line.snapshot());
+        assertThat(view.status()).isEqualTo(PENDING_CONFIRMATION);
+        assertThat(count(item)).isZero();
+        verify(fixture.payment, never()).refund(anyString(), anyString(), any());
+        return view;
+    }
+
+    /** 同一明细购买两件，实付小计已经包含数量。并发点击和完成后再次点击都必须复用原单。 */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void confirmedLineRefundIsIdempotent(boolean remote) throws Exception {
+        var service = workflow(remote, () -> {});
+        String item = paidOrder(fixture.order(2)) + "_1";
+        var view = proposal(service, item);
+        var line = view.snapshot().items().getFirst();
+        assertThat(line.quantity()).isEqualTo(2);
+        assertThat(line.amount()).isEqualByComparingTo("24.68");
+        String id = view.actionId();
+        assertThatThrownBy(() -> service.confirm("OTHER", id)).isInstanceOf(BusinessException.class);
+        when(fixture.payment.refund(anyString(), anyString(), any())).thenReturn(RefundChannelResult.SUCCESS);
+        try (var pool = Executors.newFixedThreadPool(2)) {
+            var a = pool.submit(() -> service.confirm(fixture.user, id));
+            var b = pool.submit(() -> service.confirm(fixture.user, id));
+            assertThat(a.get().status()).isIn(EXECUTING, SUCCEEDED);
+            assertThat(b.get().status()).isIn(EXECUTING, SUCCEEDED);
+        }
+        assertThat(service.confirm(fixture.user, id).status()).isEqualTo(SUCCEEDED);
+        var saved = fixture.session.getMapper(AiActionMapper.class).lock(fixture.user, id);
+        var result = refunds.status(fixture.user, item);
+        assertThat(saved.businessResultId()).isEqualTo(result.refundId());
+        assertThat(fixture.session.getMapper(RefundRequestMapper.class).findByRequest(fixture.user, saved.businessRequestId()).refundId())
+                .isEqualTo(result.refundId());
+        assertThat(count(item)).isOne();
+        assertThat(fixture.stock()).isEqualTo(5);
+        verify(fixture.payment).refund(payId(result), result.refundId(), line.amount());
+    }
+
+    /** 先由原退款任务查渠道，再由新建工作流查本地退款单。第二条明细在整个过程中都保持可退。 */
+    @ParameterizedTest @ValueSource(booleans = {false, true})
+    void actionFollowsReconciliationAfterRestart(boolean remote) {
+        var service = workflow(remote, () -> {});
+        String order = paidOrder(orderWithTwoSkus());
+        String item = order + "_1";
+        var mapper = fixture.session.getMapper(RefundRequestMapper.class);
+        assertThat(mapper.refundableLines(fixture.user, order, null, false)).hasSize(2);
+        String id = proposal(service, item).actionId();
+        when(fixture.payment.refund(anyString(), anyString(), any())).thenReturn(RefundChannelResult.UNKNOWN);
+        assertThat(service.confirm(fixture.user, id).status()).isEqualTo(UNKNOWN);
+        assertThat(service.confirm(fixture.user, id).status()).isEqualTo(UNKNOWN);
+        var pending = refunds.status(fixture.user, item);
+        when(fixture.payment.queryRefund(payId(pending), pending.refundId(), pending.amount())).thenReturn(RefundChannelResult.SUCCESS);
+        due(pending);
+        refunds.reconcileDue();
+        fixture.db.jdbc.update("UPDATE ai_action_request SET next_check_at=UTC_TIMESTAMP(6) WHERE action_id=?", id);
+        var restarted = workflow(remote, () -> {});
+        restarted.recoverDue();
+        assertThat(restarted.get(fixture.user, id).status()).isEqualTo(SUCCEEDED);
+        assertThat(mapper.refundableLines(fixture.user, order, null, false)).extracting("orderItemId").containsExactly(order + "_2");
+        verify(fixture.payment).refund(payId(pending), pending.refundId(), pending.amount());
+        verify(fixture.payment).queryRefund(payId(pending), pending.refundId(), pending.amount());
+    }
+
+    /** 模拟 Web 确认后、MCP 获得行锁前订单被修改，验证事务内二次校验确实生效。 */
+    @Test void amountChangedAfterConfirmationCannotBeRefunded() {
+        String item = paidOrder(fixture.order(1)) + "_1";
+        var service = workflow(true, () -> fixture.db.jdbc.update(
+                "UPDATE order_item SET item_amount=item_amount+1 WHERE order_item_id=?", item));
+        String id = proposal(service, item).actionId();
+        assertThat(service.confirm(fixture.user, id).status()).isEqualTo(FAILED);
+        assertThat(count(item)).isZero();
+        assertThat(itemStatus(item)).isOne();
+        verify(fixture.payment, never()).refund(anyString(), anyString(), any());
+    }
+
+    /** 订单页先退成功时，已展示的 AI 确认卡不得再次退钱，也不能把别人的请求号绑定给自己。 */
+    @Test void orderPageRefundInvalidatesPendingAction() {
+        String item = paidOrder(fixture.order(1)) + "_1";
+        var service = workflow(true, () -> fail("已失效的提案不应发出 MCP 请求"));
+        String id = proposal(service, item).actionId();
+        when(fixture.payment.refund(anyString(), anyString(), any())).thenReturn(RefundChannelResult.SUCCESS);
+        assertThat(apply(item).status()).isEqualTo(RefundStatus.SUCCESS);
+        assertThat(service.confirm(fixture.user, id).status()).isEqualTo(FAILED);
+        assertThat(fixture.session.getMapper(AiActionMapper.class).lock(fixture.user, id).businessResultId()).isNull();
+        assertThat(count(item)).isOne();
+        verify(fixture.payment).refund(anyString(), anyString(), any());
     }
 
     private String paidOrder(PostOrderDTO input) {

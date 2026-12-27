@@ -1,6 +1,14 @@
 server:
   address: 127.0.0.1
   port: 8084
+ai:
+  # 关单与退款独立授权，明细退款仅在指定环境显式开启。
+  action:
+    refund-enabled: false
+    enabled: true
+    cancel-order-enabled: true
+    executor: mcp
+
 spring:
   main:
     web-application-type: reactive

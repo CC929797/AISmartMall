@@ -1,5 +1,11 @@
 package com.easymall.mcp;
 
+import com.easymall.action.AiActionRequest;
+import com.easymall.action.McpActionExecutor;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import java.nio.file.Path;
+
 import com.easymall.security.CurrentUser;
 import org.springframework.data.redis.connection.RedisStandaloneConfiguration;
 import org.springframework.data.redis.connection.lettuce.LettuceConnectionFactory;
@@ -15,7 +21,7 @@ import static org.assertj.core.api.Assertions.assertThat;
  * 只连接本机隔离 Redis 的 DB 13。固定服务凭据由父进程临时生成，不读取商城配置或用户登录令牌。
  */
 public final class McpReadClientProbe {
-    public static void main(String[] args) {
+    public static void main(String[] args) throws Exception {
         var config = new RedisStandaloneConfiguration("127.0.0.1", 16379);
         config.setDatabase(13);
         var factory = new LettuceConnectionFactory(config);
@@ -24,9 +30,31 @@ public final class McpReadClientProbe {
                 System.getenv("EASYMALL_TEST_SERVICE"), Integer.parseInt(args[0]), 30)) {
             var a = new CurrentUser("virtualA", null, null, CurrentUser.Role.USER);
             var b = new CurrentUser("virtualB", null, null, CurrentUser.Role.USER);
+            // 只有集成测试使用的合成快照和回执通过临时目录交换，票据仍由真实 Web 客户端签发。
+            // 每次启动子进程只做一次指定用途的调用，绝不在测试代码里补发写操作。
+            if (args.length == 3 && args[1].startsWith("action-")) {
+                var json = new ObjectMapper().findAndRegisterModules();
+                var dir = Path.of(args[2]);
+                var action = json.readValue(dir.resolve("action.json").toFile(), AiActionRequest.class);
+                var operation = McpActionCall.Operation.valueOf(args[1].substring("action-".length()));
+                var actions = new McpActionClient(new McpCallTicketService(new StringRedisTemplate(factory),
+                        Duration.ofSeconds(30)), System.getenv("EASYMALL_TEST_SERVICE"), Integer.parseInt(args[0]));
+                var reply = actions.send(action, new McpActionCall(operation, action.actionId()));
+                json.writeValue(dir.resolve(operation + ".json").toFile(), reply);
+                return;
+            }
             // 第三阶段连接实际注册的工具和隔离 MySQL，第二阶段仍使用原始探针，两个实验分别保留。
             if (args.length > 1 && "business".equals(args[1])) {
                 checkReadTools(client, a, b);
+                // 只读 MCP 服务不会公布取消工具。即使给出足以签票的合成动作，也应在调用工具前明确拒绝。
+                var actions = new McpActionClient(new McpCallTicketService(new StringRedisTemplate(factory),
+                        Duration.ofSeconds(30)), System.getenv("EASYMALL_TEST_SERVICE"), Integer.parseInt(args[0]));
+                var cancel = new McpActionCall(McpActionCall.Operation.CANCEL, java.util.UUID.randomUUID().toString());
+                var synthetic = new AiActionRequest(cancel.actionId(), a.userId(), "chat", 1,
+                        com.easymall.action.AiActionType.CANCEL_ORDER, "P1", "{}", 1, "a".repeat(64),
+                        com.easymall.action.AiActionStatus.EXECUTING, null, java.util.UUID.randomUUID().toString(),
+                        null, "EXECUTING", 1);
+                assertThatThrownBy(() -> actions.send(synthetic, cancel)).isInstanceOf(McpActionExecutor.NotDispatched.class);
                 return;
             }
             for (int i = 0; i < 20; i++) {

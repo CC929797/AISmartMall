@@ -7,23 +7,18 @@ import com.easymall.mcp.ReadModels.ProductDetail;
 import com.easymall.mcp.ReadModels.ProductStock;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.client.McpAsyncClient;
-import io.modelcontextprotocol.client.McpClient;
-import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpTransportSessionNotFoundException;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.data.redis.core.StringRedisTemplate;
-import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
 import java.io.IOException;
-import java.net.http.HttpClient;
 import java.time.Duration;
-import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
 
@@ -34,7 +29,6 @@ import java.util.function.Function;
 @Component
 @ConditionalOnProperty(name = "ai.mcp.read-client.enabled", havingValue = "true")
 public final class McpReadClient implements AutoCloseable {
-    private static final String KEY = "easymall.call";
     private static final ObjectMapper JSON = new ObjectMapper();
     private final McpCallTicketService mcpCallTicketService;
     private final McpAsyncClient mcpAsyncClient;
@@ -43,27 +37,8 @@ public final class McpReadClient implements AutoCloseable {
     public McpReadClient(StringRedisTemplate redis, @Value("${MCP_SERVICE_TOKEN:}") String serviceToken,
                          @Value("${ai.mcp.read-client.port:8084}") int port,
                          @Value("${ai.mcp.read-client.ticket-ttl-seconds:30}") int seconds) {
-        if (!serviceToken.matches("[A-Za-z0-9_-]{32,128}") || port < 1 || port > 65535) {
-            throw new IllegalArgumentException("MCP 内部服务配置无效");
-        }
         mcpCallTicketService = new McpCallTicketService(redis, Duration.ofSeconds(seconds));
-        // 内部明文 HTTP 只允许环回地址，禁止跟随重定向或让模型提供目标 URL。
-        // 创建 HTTP 传输对象
-        var transport = HttpClientStreamableHttpTransport.builder("http://127.0.0.1:" + port)
-                .endpoint("/mcp").connectTimeout(Duration.ofSeconds(3))
-                .customizeClient(builder -> builder.followRedirects(HttpClient.Redirect.NEVER))
-                .customizeRequest(builder -> builder.setHeader(HttpHeaders.AUTHORIZATION, "Bearer " + serviceToken))
-                .httpRequestCustomizer((builder, method, uri, body, context) -> {
-                    // 服务凭据由固定配置提供，短期票据只在本次订阅的 tools/call 请求上出现。
-                    // 不能把它设置到共享客户端，否则并发用户、重连与通知都可能读到上一次的身份。
-                    if ("POST".equals(method) && context.get(KEY) instanceof McpCallTicket ticket && isCall(body)) {
-                        builder.setHeader(McpCallTicket.TICKET_HEADER, ticket.value());
-                        builder.setHeader(McpCallTicket.REQUEST_HEADER, ticket.requestId());
-                    }
-                }).build();
-        // 创建异步客户端
-        mcpAsyncClient = McpClient.async(transport).initializationTimeout(Duration.ofSeconds(5))
-                .requestTimeout(Duration.ofSeconds(10)).build();
+        mcpAsyncClient = McpClientTransport.create(serviceToken, port);
         // 首次有调用时才初始化。只共享成功的协议握手，不缓存用户、票据、响应或握手失败。
         ready = Mono.defer(mcpAsyncClient::initialize).cache(result -> Duration.ofMillis(Long.MAX_VALUE),
                 error -> Duration.ZERO, () -> Duration.ZERO);
@@ -159,7 +134,7 @@ public final class McpReadClient implements AutoCloseable {
                 .subscribeOn(Schedulers.boundedElastic())
                 // 开始调用
                 .flatMap(ticket -> mcpAsyncClient.callTool(new McpSchema.CallToolRequest(call.operation().tool(), call.arguments()))
-                        .contextWrite(ctx -> ctx.put(McpTransportContext.KEY, McpTransportContext.create(Map.of(KEY, ticket)))));
+                        .contextWrite(ctx -> ctx.put(McpTransportContext.KEY, McpClientTransport.context(ticket))));
     }
 
     /**
@@ -171,15 +146,6 @@ public final class McpReadClient implements AutoCloseable {
         return failure instanceof McpTransportSessionNotFoundException
                 || (failure.getClass() == RuntimeException.class && !mcpAsyncClient.isInitialized()
                 && "MCP session with server terminated".equals(failure.getMessage()));
-    }
-
-    private static boolean isCall(String body) {
-        if (body == null) return false;
-        try {
-            return "tools/call".equals(JSON.readTree(body).path("method").asText());
-        } catch (IOException invalid) {
-            throw new IllegalArgumentException("MCP 请求类型无效");
-        }
     }
 
     @Override

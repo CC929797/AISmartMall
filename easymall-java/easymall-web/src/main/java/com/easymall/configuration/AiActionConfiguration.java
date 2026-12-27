@@ -2,6 +2,13 @@ package com.easymall.configuration;
 
 import com.easymall.action.ActionExecutor;
 import com.easymall.action.LocalCancellationExecutor;
+import com.easymall.action.LocalRefundExecutor;
+import com.easymall.mappers.RefundRequestMapper;
+import com.easymall.refund.RefundService;
+import com.easymall.action.McpActionExecutor;
+import com.easymall.mcp.McpActionClient;
+import com.easymall.mcp.McpCallTicketService;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import com.easymall.mappers.OrderInfoMapper;
 import com.easymall.entity.po.OrderInfo;
 import com.easymall.entity.query.OrderInfoQuery;
@@ -25,14 +32,39 @@ import java.time.Duration;
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = "ai.action.enabled", havingValue = "true")
 public class AiActionConfiguration {
-    /**
-     * 双开关控制本地取消，绝不把此执行器注册成模型可直接调用的工具。
-     */
+    /** 远程模式按需创建一个无用户状态的客户端。每次发送仍会独立握手、签票和校验响应。 */
+    @Bean
+    @org.springframework.context.annotation.Lazy
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    public McpActionClient actionClient(StringRedisTemplate redis, @Value("${MCP_SERVICE_TOKEN:}") String token,
+            @Value("${ai.mcp.read-client.port:8084}") int port,
+            @Value("${ai.mcp.read-client.ticket-ttl-seconds:30}") int seconds) {
+        return new McpActionClient(new McpCallTicketService(redis, Duration.ofSeconds(seconds)), token, port);
+    }
+
+    /** 每个动作只选择一条路径，远端故障不能自动切回本地。 */
     @Bean
     @ConditionalOnProperty(name = "ai.action.cancel-order-enabled", havingValue = "true")
-    public LocalCancellationExecutor localCancellationExecutor(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders,
-                                                                OrderInfoService orderService) {
-        return new LocalCancellationExecutor(orders, orderService);
+    public ActionExecutor cancellationExecutor(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders,
+            OrderInfoService orderService, ObjectProvider<McpActionClient> client,
+            @Value("${ai.action.executor:local}") String executor) {
+        return switch (executor) {
+            case "local" -> new LocalCancellationExecutor(orders, orderService);
+            case "mcp" -> new McpActionExecutor(orders, client.getObject());
+            default -> throw new IllegalArgumentException("ai.action.executor 仅支持 local 或 mcp");
+        };
+    }
+
+    /** 退款权限单独开启。远程分支只读取本地订单事实，资金操作由 MCP 端既有退款服务执行。 */
+    @Bean
+    @ConditionalOnProperty(name = "ai.action.refund-enabled", havingValue = "true")
+    public ActionExecutor refundExecutor(RefundRequestMapper requests, RefundService refunds,
+            ObjectProvider<McpActionClient> client, @Value("${ai.action.executor:local}") String executor) {
+        return switch (executor) {
+            case "local" -> new LocalRefundExecutor(requests, refunds);
+            case "mcp" -> McpActionExecutor.refund(requests, client.getObject());
+            default -> throw new IllegalArgumentException("ai.action.executor 仅支持 local 或 mcp");
+        };
     }
 
     @Bean

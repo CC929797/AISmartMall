@@ -46,15 +46,20 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @EnabledIfSystemProperty(named = "ai.mcp.business.integration", matches = "true")
 class McpReadToolsIT {
-    @Test
-    void isolatedDatabaseAndRealToolRegistration(@TempDir Path dir) throws Exception {
+    /** 两组工具测试共享同一隔离库入口。每组独占一个物理连接，临时表不会污染开发订单。 */
+    static SingleConnectionDataSource isolatedDatabase() throws Exception {
         Path env = Path.of(System.getProperty("ai.mysql.env-file")).toAbsolutePath().normalize();
         assertThat(env.toString().replace('\\', '/')).endsWith("/runtime/phase0/baseline.env");
         String password = Files.readAllLines(env).stream().filter(s -> s.startsWith("BASELINE_DB_PASSWORD="))
                 .findFirst().orElseThrow().split("=", 2)[1].strip();
-        try (var ds = new SingleConnectionDataSource(
+        return new SingleConnectionDataSource(
                 "jdbc:mysql://127.0.0.1:13306/easymall_test?connectTimeout=2000&socketTimeout=10000",
-                "baseline", password, true)) {
+                "baseline", password, true);
+    }
+
+    @Test
+    void isolatedDatabaseAndRealToolRegistration(@TempDir Path dir) throws Exception {
+        try (var ds = isolatedDatabase()) {
             var db = new JdbcTemplate(ds);
             assertThat(db.queryForObject("SELECT DATABASE()", String.class)).isEqualTo("easymall_test");
             seedTemporaryTables(db);

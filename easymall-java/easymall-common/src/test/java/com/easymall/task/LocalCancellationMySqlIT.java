@@ -1,6 +1,10 @@
 package com.easymall.task;
 
 import com.easymall.action.*;
+import com.easymall.mcp.McpActionCall;
+import com.easymall.mcp.McpActionCall.Operation;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import com.easymall.entity.dto.PayInfoDTO;
 import com.easymall.entity.dto.PayOrderNotifyDTO;
 import com.easymall.entity.po.OrderInfo;
@@ -30,6 +34,8 @@ class LocalCancellationMySqlIT {
     private CheckoutMySqlFixture f;
     private OrderInfoMapper<OrderInfo, OrderInfoQuery> orders;
     private AiActionService actions;
+    private AiActionMapper mapper;
+    private McpActionHandler server;
     private PayInfoDTO pay;
 
     @BeforeEach @SuppressWarnings("unchecked")
@@ -43,8 +49,9 @@ class LocalCancellationMySqlIT {
             }
         }
         orders = f.session.getMapper(OrderInfoMapper.class);
-        actions = new AiActionService(f.session.getMapper(AiActionMapper.class),new DataSourceTransactionManager(f.db.dataSource),
-                List.of(new LocalCancellationExecutor(orders,f.service)),Duration.ofMinutes(5));
+        mapper = f.session.getMapper(AiActionMapper.class);
+        server = new McpActionHandler(mapper, new LocalCancellationExecutor(orders, f.service));
+        configure(false);
         // 两个商品产生两个主单，实际使用同一个支付单。第一件购买两份，防止小计重复乘数量。
         String product = "P9"+f.suffix, property = "V9"+f.suffix;
         f.addProduct(product,property,5);
@@ -55,6 +62,18 @@ class LocalCancellationMySqlIT {
     }
 
     @AfterEach void close() { if (f != null) f.close(); }
+
+    /** 两条路径共用同一组订单、库存和任务断言。这里直接连接服务端处理器，HTTP 与 Redis 单独实测。 */
+    private void configure(boolean remote) {
+        configure(remote ? new McpActionExecutor(orders, (action, call) -> server.handle(call, call.authorize(action)))
+                : new LocalCancellationExecutor(orders, f.service));
+    }
+
+    /** 重新构造工作流以丢弃全部内存状态，模拟切换执行模式或 Web 重启后的恢复扫描。 */
+    private void configure(ActionExecutor executor) {
+        actions = new AiActionService(mapper, new DataSourceTransactionManager(f.db.dataSource),
+                List.of(executor), Duration.ofMinutes(5));
+    }
 
     /** 模拟聊天已受理，生成整组不可变快照。 */
     private String prepare() {
@@ -75,7 +94,9 @@ class LocalCancellationMySqlIT {
         return view.actionId();
     }
 
-    @Test void duplicateConfirmRestoresInventoryOnce() throws Exception {
+    @ParameterizedTest(name = "MCP={0}") @ValueSource(booleans = {false, true})
+    void duplicateConfirmRestoresInventoryOnce(boolean remote) throws Exception {
+        configure(remote);
         String id = prepare();
         when(f.payment.closeOrder(pay.getPayOrderId())).thenReturn(PaymentCloseResult.CLOSED);
         try (var pool = Executors.newFixedThreadPool(6)) {
@@ -93,7 +114,9 @@ class LocalCancellationMySqlIT {
         assertThat(f.eventCount("ORDER_CANCELLED",pay.getPayOrderId())).isOne();
     }
 
-    @Test void paymentWinsBeforeConfirmation() {
+    @ParameterizedTest(name = "MCP={0}") @ValueSource(booleans = {false, true})
+    void paymentWinsBeforeConfirmation(boolean remote) {
+        configure(remote);
         String id = prepare();
         var paid = new PayOrderNotifyDTO(pay.getPayOrderId(),"TEST_PAID");
         paid.setAmount(pay.getAmount());
@@ -112,7 +135,9 @@ class LocalCancellationMySqlIT {
                 orders.cancellationGroup(pay.getPayOrderId(),false))).isNull();
     }
 
-    @Test void changedPaymentGroupInvalidatesCard() {
+    @ParameterizedTest(name = "MCP={0}") @ValueSource(booleans = {false, true})
+    void changedPaymentGroupInvalidatesCard(boolean remote) {
+        configure(remote);
         String id = prepare();
         // 只在合成数据上模拟主订单改组，验证用户看到的范围不能在确认后缩水。
         f.db.jdbc.update("UPDATE order_info SET pay_order_id=? WHERE order_id=?", f.suffix, f.orderId(pay.getPayOrderId()));
@@ -137,7 +162,9 @@ class LocalCancellationMySqlIT {
         verify(f.payment,never()).closeOrder(anyString());
     }
 
-    @Test void timeoutRecoveredWithoutReissuingAction() {
+    @ParameterizedTest(name = "MCP={0}") @ValueSource(booleans = {false, true})
+    void timeoutRecoveredWithoutReissuingAction(boolean remote) {
+        configure(remote);
         String id = prepare();
         when(f.payment.closeOrder(pay.getPayOrderId())).thenReturn(PaymentCloseResult.UNKNOWN, PaymentCloseResult.CLOSED);
         assertThat(actions.confirm(f.user,id).status()).isEqualTo(UNKNOWN);
@@ -153,5 +180,73 @@ class LocalCancellationMySqlIT {
         assertThat(actions.get(f.user,id).status()).isEqualTo(SUCCEEDED);
         assertThat(f.stock()).isEqualTo(5);
         verify(f.payment,times(2)).closeOrder(pay.getPayOrderId());
+    }
+
+    /** 仅篡改状态和确认时间不能获得执行权，即便票据其他字段全部正确也必须有原始用户确认审计。 */
+    @Test void missingUserConfirmationIsRejected() {
+        String id = prepare();
+        var call = new McpActionCall(Operation.CANCEL, id);
+        var pending = mapper.lock(f.user, id);
+        var grant = McpActionCall.Grant.of(pending);
+        assertThatThrownBy(() -> call.authorize(pending)).isInstanceOf(SecurityException.class);
+        assertThatThrownBy(() -> server.handle(call, grant)).isInstanceOf(SecurityException.class);
+        f.db.jdbc.update("UPDATE ai_action_request SET status='EXECUTING',confirmed_at=UTC_TIMESTAMP(6) WHERE action_id=?", id);
+        assertThatThrownBy(() -> server.handle(call, grant)).isInstanceOf(SecurityException.class);
+        verify(f.payment, never()).closeOrder(anyString());
+    }
+
+    /** 服务端已经提交，Web 丢失响应。再次到达的同一动作不得重复释放库存，恢复只能读原结果。 */
+    @ParameterizedTest(name = "恢复使用 MCP={0}") @ValueSource(booleans = {false, true})
+    void lostReplyAfterCommit(boolean recoverWithMcp) {
+        String id = prepare();
+        when(f.payment.closeOrder(pay.getPayOrderId())).thenReturn(PaymentCloseResult.CLOSED);
+        configure(new McpActionExecutor(orders, (action, call) -> {
+            var grant = call.authorize(action);
+            var other = new McpActionCall.Grant("other", grant.target(), grant.businessRequestId(), grant.hash());
+            assertThatThrownBy(() -> server.handle(call, other)).isInstanceOf(SecurityException.class);
+            var changed = new McpActionCall.Grant(grant.owner(), grant.target(), UUID.randomUUID().toString(), grant.hash());
+            assertThatThrownBy(() -> server.handle(call, changed)).isInstanceOf(SecurityException.class);
+            assertThat(server.handle(call, grant).status()).isEqualTo(SUCCEEDED);
+            assertThat(server.handle(call, grant).status()).isEqualTo(SUCCEEDED);
+            throw new IllegalStateException("模拟关单提交后响应丢失");
+        }));
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(UNKNOWN);
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(UNKNOWN);
+        configure(recoverWithMcp);
+        f.db.jdbc.update("UPDATE ai_action_request SET next_check_at='2001-01-01' WHERE action_id=?", id);
+        actions.recoverDue();
+        assertThat(actions.get(f.user, id).status()).isEqualTo(SUCCEEDED);
+        assertThat(f.db.jdbc.queryForObject("SELECT tool_name FROM ai_action_audit WHERE action_id=? AND to_status='SUCCEEDED'",
+                String.class, id)).isEqualTo(recoverWithMcp ? Operation.LOOKUP.tool() : "local.cancelPaymentGroup");
+        verify(f.payment, times(1)).closeOrder(pay.getPayOrderId());
+        assertThat(f.eventCount("ORDER_CANCELLED",pay.getPayOrderId())).isOne();
+        assertThat(f.stock()).isEqualTo(5);
+    }
+
+    /** 接到错误业务号的成功响应也不能置成功。切换本地后仍无绑定，不能偷偷补发关单。 */
+    @Test void wrongReplyCannotTriggerLocalFallback() {
+        String id = prepare();
+        configure(new McpActionExecutor(orders, (action, call) ->
+                new McpActionCall.Reply(id, UUID.randomUUID().toString(), call.operation(), SUCCEEDED)));
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(UNKNOWN);
+        configure(false);
+        f.db.jdbc.update("UPDATE ai_action_request SET next_check_at='2001-01-01' WHERE action_id=?", id);
+        actions.recoverDue();
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(UNKNOWN);
+        verify(f.payment, never()).closeOrder(anyString());
+        assertThat(f.stock()).isEqualTo(3);
+    }
+
+    /** 确定写请求没有发出时，可终止本次确认。重复点击不能在服务恢复后补发。 */
+    @Test void unavailableBeforeDispatchFailsWithoutFallback() {
+        String id = prepare();
+        configure(new McpActionExecutor(orders, (action, call) -> {
+            throw new McpActionExecutor.NotDispatched();
+        }));
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(FAILED);
+        configure(false);
+        assertThat(actions.confirm(f.user, id).status()).isEqualTo(FAILED);
+        verify(f.payment, never()).closeOrder(anyString());
+        assertThat(f.stock()).isEqualTo(3);
     }
 }

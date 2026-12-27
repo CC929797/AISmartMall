@@ -37,9 +37,15 @@ public final class McpToolAuthorizationFilter implements WebFilter {
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
     private final McpCallTicketService mcpCallTicketService;
+    private final java.util.Set<McpActionCall.Operation> actionsEnabled;
 
     McpToolAuthorizationFilter(McpCallTicketService mcpCallTicketService) {
+        this(mcpCallTicketService, java.util.Set.of());
+    }
+
+    McpToolAuthorizationFilter(McpCallTicketService mcpCallTicketService, java.util.Set<McpActionCall.Operation> actionsEnabled) {
         this.mcpCallTicketService = mcpCallTicketService;
+        this.actionsEnabled = actionsEnabled;
     }
 
     /**
@@ -81,8 +87,7 @@ public final class McpToolAuthorizationFilter implements WebFilter {
      */
     private Mono<Void> authorize(ServerWebExchange exchange, WebFilterChain chain, byte[] body) {
         HttpHeaders headers = exchange.getRequest().getHeaders();
-        McpCallTicket ticket;
-        McpReadCall call;
+        Mono<Boolean> authorized;
         try {
             Map<?, ?> rpc = JSON.readValue(body, Map.class);
             //
@@ -101,30 +106,35 @@ public final class McpToolAuthorizationFilter implements WebFilter {
                     || !(params.get("arguments") instanceof Map<?, ?> arguments)) {
                 return reject(exchange, HttpStatus.FORBIDDEN);
             }
-            // 严格校验实际请求的名称和参数
-            call = McpReadCall.from(name, arguments);
-            // 创建McpCallTicket对象，包含凭据
-            ticket = new McpCallTicket(headers.getFirst(TICKET_HEADER), headers.getFirst(REQUEST_HEADER));
+            var ticket = new McpCallTicket(headers.getFirst(TICKET_HEADER), headers.getFirst(REQUEST_HEADER));
+            // 只允许显式注册的工具分支。两种票据使用不同的 Redis 键和上下文，不能互换。
+            if (java.util.Arrays.stream(McpActionCall.Operation.values()).anyMatch(op -> op.tool().equals(name))) {
+                var call = McpActionCall.from(name, arguments);
+                // 服务端未开放该操作时，在接触 Redis 和业务库之前拒绝。
+                if (!actionsEnabled.contains(call.operation())) return reject(exchange, HttpStatus.FORBIDDEN);
+                authorized = Mono.fromCallable(() -> {
+                    var grant = mcpCallTicketService.consumeAction(ticket, call);
+                    grant.ifPresent(value -> exchange.getAttributes().put(VerifiedActionContext.KEY,
+                            new VerifiedActionContext(call, value)));
+                    return grant.isPresent();
+                });
+            } else {
+                var call = McpReadCall.from(name, arguments);
+                authorized = Mono.fromCallable(() -> {
+                    var owner = mcpCallTicketService.consume(ticket, call);
+                    owner.ifPresent(value -> exchange.getAttributes().put(VerifiedMcpContext.KEY,
+                            new VerifiedMcpContext(value, call)));
+                    return owner.isPresent();
+                });
+            }
         } catch (IOException | IllegalArgumentException invalid) {
             // 解析异常可能带有请求片段，不向客户端或日志回显原始请求。
             return reject(exchange, HttpStatus.BAD_REQUEST);
         }
 
         // StringRedisTemplate 是同步接口，不能阻塞 Netty 事件循环。只有 Redis 原子核销成功才能进入工具。
-        // 核销凭据
-        return Mono.fromCallable(() -> mcpCallTicketService.consume(ticket, call))
-                // 在单独的线程中执行核销操作
-                .subscribeOn(Schedulers.boundedElastic())
-                .flatMap(owner -> {
-                    // 如果核销结果为空，则拒绝请求
-                    if (owner.isEmpty()) {
-                        return reject(exchange, HttpStatus.FORBIDDEN);
-                    }
-                    // 将核销结果和请求信息存储在请求属性中，供后续处理
-                    exchange.getAttributes().put(VerifiedMcpContext.KEY, new VerifiedMcpContext(owner.get(), call));
-                    // 继续处理请求
-                    return forward(exchange, chain, body);
-                })
+        return authorized.subscribeOn(Schedulers.boundedElastic())
+                .flatMap(ok -> ok ? forward(exchange, chain, body) : reject(exchange, HttpStatus.FORBIDDEN))
                 .onErrorResume(McpCallTicketService.Unavailable.class,
                         unavailable -> reject(exchange, HttpStatus.SERVICE_UNAVAILABLE));
     }

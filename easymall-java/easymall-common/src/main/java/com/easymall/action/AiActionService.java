@@ -136,8 +136,11 @@ public final class AiActionService {
             if (a.status() != PENDING_CONFIRMATION) {
                 return new Claim(a, false);
             }
+            // 若设置开启了mcp方式，则获取McpActionExecutor执行器，否则获取LocalActionExecutor执行器
             var executor = handlers.get(a.actionType());
+            // 解码快照
             var snapshot = decode(a);
+            // 复核快照
             if (snapshot == null || executor == null || !executor.allowed(owner, a.targetId(), snapshot)) {
                 // 复核不通过时废弃旧提案，不能修补原快照后代替用户再次确认。
                 return new Claim(change(a, FAILED, "RECONFIRM_REQUIRED", null, "USER", "VALIDATE"), false);
@@ -147,13 +150,17 @@ public final class AiActionService {
             return new Claim(claimed, claimed.status() == EXECUTING);
         });
         var a = claim.action();
-        if (!claim.execute()) return view(a);
+        if (!claim.execute()) {
+            return view(a);
+        }
         // 行锁和确认事务都已结束。异常可能发生在业务已受理之后，不能立即宣告失败。
         return resolve(a, false);
     }
 
     /**
      * 查证只使用原业务号，不会在进程恢复、网络重试或重复确认时重新提交。
+     * @param action 动作
+     * @param lookup 是否查证
      */
     private View resolve(AiActionRequest action, boolean lookup) {
         // 执行动作
@@ -165,6 +172,7 @@ public final class AiActionService {
         ActionExecutor.Outcome outcome = null;
         try {
             if (snapshot != null) {
+                // 执行动作
                 outcome = lookup ? executor.lookup(action) : executor.execute(action, snapshot);
             }
         } catch (RuntimeException uncertain) {
@@ -174,13 +182,15 @@ public final class AiActionService {
         var result = outcome == null ? new ActionExecutor.Outcome(UNKNOWN, null) : outcome;
         return tx.execute(transaction -> {
             var a = current(action.ownerId(), action.actionId());
-            if (!a.status().accepts(result.status())) return view(a);
+            if (!a.status().accepts(result.status())) {
+                return view(a);
+            }
             if (a.businessResultId() != null && result.businessResultId() != null
                     && !a.businessResultId().equals(result.businessResultId())) {
                 throw new BusinessException("业务结果编号不一致");
             }
             return view(change(a, result.status(), result.status().name(), result.businessResultId(),
-                    "SYSTEM", executor.toolName()));
+                    "SYSTEM", lookup ? executor.lookupToolName() : executor.toolName()));
         });
     }
 
@@ -259,7 +269,7 @@ public final class AiActionService {
     /**
      * 对数据库原文复算，校验通过前不解析、不向前端展示。摘要仅辅助发现变化，权限仍由服务端校验。
      */
-    private static ActionSnapshot decode(AiActionRequest a) {
+    static ActionSnapshot decode(AiActionRequest a) {
         if (a.snapshotVersion() != SCHEMA || !a.parametersHash().equals(digest(a.actionId(), a.ownerId(),
                 a.conversationId(), a.messageId(), a.actionType(), a.targetId(), a.snapshotVersion(),
                 a.businessRequestId(), a.parametersSnapshot()))) return null;

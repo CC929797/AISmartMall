@@ -140,6 +140,9 @@ public class ChatComponent {
     // 仅在本地取消开关打开时注入。聊天分支只能创建卡片，无权执行已确认动作。
     @Autowired(required = false)
     private com.easymall.service.OrderCancellationService orderCancellationService;
+    /** 只有启用明细退款时才注入。模型和聊天文本都不能调用资金执行接口。 */
+    @Autowired(required = false)
+    private com.easymall.service.OrderRefundService orderRefundService;
     @Resource
     private PromptVersionService promptVersionService;
     @Resource
@@ -157,6 +160,25 @@ public class ChatComponent {
      * @return 完整回答，消息已取消时为空
      */
     public Mono<Answer> answer(AgentMessage message, Execution execution, Consumer<String> sendChunk) {
+        // 按本轮完整原话分流。否定、指定金额、拆件或编号错误时直接说明原因，避免模型再次判为
+        // REFUND 并引导用户点击退款。此处只生成普通聊天回复，即使关闭退款功能也不会误导用户。
+        var refund = OrderRefundService.resolve(message.getUserMessage());
+        if (refund.clarification() != null) {
+            return Mono.just(Answer.chat(refund.clarification()));
+        }
+        // 只有明确的办理请求且功能已启用才查询本人订单。此处最多创建待确认卡，
+        // 实际退款仍须用户点击确认。政策、教程和进度问题继续走下面的问答分流。
+        if (orderRefundService != null && refund.target() != null) {
+            return stages.blocking(message, execution, Phase.QUERY, () -> {
+                execution.requireCaller(message.getUserId(), message.getMessageId());
+                try {
+                    var card = orderRefundService.prepare(message, refund.target());
+                    return Answer.card(UserIntentEnum.REFUND_PROPOSAL, List.of(card), List.of());
+                } catch (com.easymall.exception.BusinessException rejected) {
+                    return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
+                }
+            });
+        }
         // 入口先判断本轮是否在操作已经展示的商品。像「第二款」只有结合会话状态才能确定要操作的 SKU。
         // 状态读取、追问解析和按需加载历史共用 QUERY 阶段，受查询超时配置与本轮取消信号约束。
         return stages.blocking(message, execution, Phase.QUERY, () -> loadShoppingContext(message))
@@ -1009,7 +1031,7 @@ public class ChatComponent {
      * 为订单操作返回可执行的页面指引。
      */
     private Answer orderGuidance(Intent intent, OrderToolTarget target) {
-        //TODO: 现在只做指引退款，后续将补充AI退款操作
+        // 本轮明确的错误编号已在入口解释。此处只处理剩余问句中模型补出的不可靠目标。
         if (intent == Intent.REFUND && target.invalidRefundTarget()) {
             return guidance("INVALID_ARGUMENT",
                     "退款需要选择具体商品明细。请前往 [我的订单](/my/orders)，找到对应商品后点击「退款」。");

@@ -86,6 +86,19 @@ public final class LocalCancellationExecutor implements ActionExecutor {
 
     @Override
     public boolean allowed(String owner, String target, ActionSnapshot expected) {
+        return matchesCurrentGroup(orders, owner, target, expected);
+    }
+
+    /**
+     * 两种执行器在 Web 提案和确认阶段共用同一份只读校验。远程执行器无需持有本地关单服务。
+     * @param orders 订单数据访问对象。
+     * @param owner 用户编号。
+     * @param target 支付组编号。
+     * @param expected 预期的关单凭据。
+     * @return 是否匹配。
+     */
+    static boolean matchesCurrentGroup(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders,
+                                       String owner, String target, ActionSnapshot expected) {
         return expected != null && expected.equals(snapshot(owner, target, orders.cancellationGroup(target, false)));
     }
 
@@ -107,7 +120,9 @@ public final class LocalCancellationExecutor implements ActionExecutor {
     /** 查证只读取原支付组。没有本动作的关单凭据时，不将别的页面或超时任务的关单归功于它。 */
     @Override
     public Outcome lookup(AiActionRequest action) {
-        if (!action.targetId().equals(action.businessResultId())) return new Outcome(UNKNOWN, null);
+        if (!action.targetId().equals(action.businessResultId())) {
+            return new Outcome(UNKNOWN, null);
+        }
         var group = orders.cancellationGroup(action.targetId(), false);
         if (group.isEmpty() || group.stream().anyMatch(order -> !action.ownerId().equals(order.getUserId())
                 || !Objects.equals(group.getFirst().getOrderStatus(), order.getOrderStatus()))) {
@@ -118,7 +133,9 @@ public final class LocalCancellationExecutor implements ActionExecutor {
 
     /** 已取消才算成功。待关单交由现有支付补偿任务推进，支付抢先成功时本次取消失败。 */
     private static Outcome outcome(OrderStatusEnum state) {
-        if (state == OrderStatusEnum.CANCELLED) return new Outcome(SUCCEEDED, null);
+        if (state == OrderStatusEnum.CANCELLED) {
+            return new Outcome(SUCCEEDED, null);
+        }
         if (state == null || state == OrderStatusEnum.CANCEL_PENDING || state == OrderStatusEnum.CLOSE_PENDING)
             return new Outcome(UNKNOWN, null);
         return new Outcome(FAILED, null);

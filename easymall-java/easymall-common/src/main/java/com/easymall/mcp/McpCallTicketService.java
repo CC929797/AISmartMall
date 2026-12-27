@@ -1,6 +1,9 @@
 package com.easymall.mcp;
 
 import com.easymall.security.CurrentUser;
+import com.easymall.action.AiActionRequest;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 
@@ -16,6 +19,7 @@ import java.util.Optional;
 public final class McpCallTicketService {
     private static final String AUDIENCE = "easymall-mcp";
     private static final Duration MAX_TTL = Duration.ofSeconds(60);
+    private static final ObjectMapper JSON = new ObjectMapper();
 
     // 在一次 Redis 脚本内完成检查与消费。PTTL 为负表示键不存在或被错误地设置为永久有效。
     // 先核对完整的绑定前缀，再返回剩余的 owner。错误请求不会拿到 owner，也不会消耗合法调用的票据。
@@ -94,6 +98,47 @@ public final class McpCallTicketService {
     private static String binding(McpCallTicket ticket, McpReadCall call) {
         return String.join("|", AUDIENCE, call.operation().scope(), call.operation().tool(),
                 ticket.requestId(), call.resourceId(), "");
+    }
+
+    /**
+     * 独立 Redis 命名空间隔离读票和动作票。用途、工具、动作号与单次传输号都必须一致。
+     */
+    private static String actionBinding(McpCallTicket ticket, McpActionCall call) {
+        return String.join("|", AUDIENCE, call.operation().scope(), call.operation().tool(),
+                ticket.requestId(), call.actionId(), "");
+    }
+
+    /**
+     * 只有 Web 的动作执行器使用此入口，登录人、支付组与固定业务号来自已持久化的动作。
+     */
+    public McpCallTicket issueAction(AiActionRequest action, McpActionCall call) {
+        // 校验动作和授权
+        var grant = call.authorize(action);
+        // 创建票据
+        var ticket = McpCallTicket.create();
+        try {
+            String value = actionBinding(ticket, call) + JSON.writeValueAsString(grant);
+            if (Boolean.TRUE.equals(stringRedisTemplate.opsForValue().setIfAbsent(ticket.actionKey(), value, ttl))) {
+                return ticket;
+            }
+        } catch (RuntimeException | JsonProcessingException unavailable) {
+            throw new Unavailable();
+        }
+        throw new Unavailable();
+    }
+
+    /**
+     * 沿用同一条原子核销脚本。错误工具或其他动作号不会消耗正确票据；成功后只交出授权快照。
+     */
+    public Optional<McpActionCall.Grant> consumeAction(McpCallTicket ticket, McpActionCall actual) {
+        if (ticket == null || actual == null) return Optional.empty();
+        try {
+            String grant = stringRedisTemplate.execute(CONSUME, List.of(ticket.actionKey()),
+                    actionBinding(ticket, actual), Long.toString(MAX_TTL.toMillis()));
+            return grant == null ? Optional.empty() : Optional.of(JSON.readValue(grant, McpActionCall.Grant.class));
+        } catch (RuntimeException | JsonProcessingException unavailable) {
+            throw new Unavailable();
+        }
     }
 
     public static final class Unavailable extends RuntimeException {

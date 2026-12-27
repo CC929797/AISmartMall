@@ -55,9 +55,18 @@ public record McpCallTicket(@JsonIgnore String value, @JsonIgnore String request
      * Redis 键仅保存随机票据的摘要。即使调试时看到键名，也不能直接作为 HTTP 凭据使用。
      */
     String redisKey() {
+        return "easymall:mcp:call:v1:" + digest();
+    }
+
+    /** 与只读凭据使用不同的键空间，同一串请求头不能跨用途使用。 */
+    String actionKey() {
+        return "easymall:mcp:action:v1:" + digest();
+    }
+
+    private String digest() {
         try {
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.US_ASCII));
-            return "easymall:mcp:call:v1:" + HexFormat.of().formatHex(digest);
+            return HexFormat.of().formatHex(digest);
         } catch (NoSuchAlgorithmException unavailable) {
             throw new IllegalStateException("MCP 票据摘要不可用");
         }

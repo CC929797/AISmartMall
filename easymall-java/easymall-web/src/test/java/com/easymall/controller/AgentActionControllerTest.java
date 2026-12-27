@@ -4,6 +4,9 @@ import com.easymall.action.*;
 import com.easymall.configuration.AiActionConfiguration;
 import com.easymall.exception.BusinessException;
 import com.easymall.mappers.AiActionMapper;
+import com.easymall.mappers.OrderInfoMapper;
+import com.easymall.service.OrderInfoService;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import com.easymall.security.CurrentUser;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.convert.ApplicationConversionService;
@@ -61,5 +64,32 @@ class AgentActionControllerTest {
                     .isInstanceOf(BusinessException.class);
             verifyNoInteractions(ctx.getBean(AiActionMapper.class));
         });
+        // 不配置执行模式时保留本地路径，即使读客户端关闭也可以单独启用受控的 MCP 写入。
+        var enabled = runner.withPropertyValues("ai.action.enabled=true", "ai.action.cancel-order-enabled=true")
+                .withBean(OrderInfoMapper.class, () -> mock(OrderInfoMapper.class))
+                .withBean(OrderInfoService.class, () -> mock(OrderInfoService.class));
+        enabled.run(ctx -> assertThat(ctx.getBean(ActionExecutor.class)).isInstanceOf(LocalCancellationExecutor.class));
+        // 开启退款后，两个工具共用远程客户端但各自只能处理注册的动作类型。
+        enabled.withPropertyValues("ai.action.executor=mcp", "ai.action.refund-enabled=true", "MCP_SERVICE_TOKEN=" + "a".repeat(32))
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .withBean(com.easymall.mappers.RefundRequestMapper.class, () -> mock(com.easymall.mappers.RefundRequestMapper.class))
+                .withBean(com.easymall.refund.RefundService.class, () -> mock(com.easymall.refund.RefundService.class))
+                .run(ctx -> {
+                    assertThat(ctx).hasNotFailed().hasSingleBean(com.easymall.mcp.McpActionClient.class);
+                    assertThat(ctx.getBeansOfType(ActionExecutor.class).values())
+                            .allMatch(McpActionExecutor.class::isInstance).extracting(ActionExecutor::type)
+                            .containsExactlyInAnyOrder(AiActionType.CANCEL_ORDER, AiActionType.REFUND);
+                });
+        enabled.withPropertyValues("ai.action.executor=mcp", "MCP_SERVICE_TOKEN=" + "a".repeat(32))
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .run(ctx -> {
+                    assertThat(ctx).hasSingleBean(ActionExecutor.class);
+                    assertThat(ctx.getBean(ActionExecutor.class)).isInstanceOf(McpActionExecutor.class);
+                });
+        // 拼错配置或缺失服务认证凭据时，不应悄悄切换到本地执行。
+        enabled.withPropertyValues("ai.action.executor=invalid").run(ctx -> assertThat(ctx).hasFailed());
+        enabled.withPropertyValues("ai.action.executor=mcp", "MCP_SERVICE_TOKEN=")
+                .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
+                .run(ctx -> assertThat(ctx).hasFailed());
     }
 }

@@ -29,6 +29,18 @@
         SELECT <include refid="columns"/> FROM ai_action_request
         WHERE action_id=#{id} AND owner_id=#{owner} FOR UPDATE
     </select>
+    <!-- 确认必须发生在提案有效期内。查证可能晚于过期时间，不能用当前时间否定先前的合法确认。
+         只允许用户真实领取过的动作，核对原始工具、用户、动作类型及目标和业务请求号，防止只改状态伪造确认。 -->
+    <select id="confirmedAction" resultType="com.easymall.action.AiActionRequest" flushCache="true">
+        SELECT <include refid="columns"/> FROM ai_action_request a
+        WHERE a.action_id=#{id} AND a.owner_id=#{owner} AND a.action_type=#{type}
+          AND a.confirmed_at &lt; a.expires_at AND a.status IN ('EXECUTING','UNKNOWN','SUCCEEDED','FAILED')
+          AND EXISTS (SELECT 1 FROM ai_action_audit t
+                      WHERE t.action_id=a.action_id AND t.owner_id=a.owner_id AND t.action_type=a.action_type
+                        AND t.target_id=a.target_id AND t.business_request_id=a.business_request_id
+                        AND t.actor_type='USER' AND t.tool_name=#{tool}
+                        AND t.from_status='PENDING_CONFIRMATION' AND t.to_status='EXECUTING')
+    </select>
     <select id="expired" resultType="boolean" flushCache="true">
         SELECT expires_at &lt;= UTC_TIMESTAMP(6) FROM ai_action_request WHERE action_id=#{id}
     </select>

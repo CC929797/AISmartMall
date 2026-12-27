@@ -18,6 +18,10 @@ public interface AiActionMapper {
      */
     AiActionRequest lock(@Param("owner") String owner, @Param("id") String id);
 
+    /** MCP 每次回源检查确认审计。只读查询不跨支付渠道调用持有行锁，写入前仍由各业务事务抢占。 */
+    AiActionRequest confirmedAction(@Param("type") com.easymall.action.AiActionType type, @Param("owner") String owner, @Param("id") String id,
+                                          @Param("tool") String tool);
+
     /**
      * 单独执行时间判断，避免把等待行锁前的 SQL 语句时间当作确认时间。
      */

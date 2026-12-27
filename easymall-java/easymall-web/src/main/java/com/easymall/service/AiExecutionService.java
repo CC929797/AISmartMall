@@ -252,6 +252,8 @@ public class AiExecutionService {
                     || UserIntentEnum.FAQ.getKey().equals(bizType)
                     // 候选与提案沿用实时卡协议，执行结果另从本人动作接口读取。
                     || UserIntentEnum.CANCEL_PROPOSAL.getKey().equals(bizType)
+                    // 明细退款候选与确认卡也使用结构化终态，断线重连后由动作接口读取资金结果。
+                    || UserIntentEnum.REFUND_PROPOSAL.getKey().equals(bizType)
                     || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {

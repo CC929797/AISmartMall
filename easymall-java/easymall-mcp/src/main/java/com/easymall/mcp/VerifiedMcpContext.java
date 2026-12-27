@@ -7,7 +7,7 @@ import java.util.Map;
 
 /**
  * 主要保存已经验证成功的身份和调用信息
- * MCP 侧唯一提供给工具的身份快照。只保留已验证的归属和调用目标，不包含原始票据。
+ * MCP 侧提供给只读工具的身份快照。只保留已验证的归属和调用目标，不包含原始票据。
  * 本对象从当前 HTTP 请求的内部属性进入 SDK，绝不能从工具参数或 JSON-RPC 的 _meta 反序列化。
  * @param userId 用户ID
  * @param call 调用信息
@@ -21,6 +21,12 @@ public record VerifiedMcpContext(String userId, McpReadCall call) {
      * @return 已验证的 MCP 身份信息
      */
     static McpTransportContext extract(Map<String, Object> attributes) {
+        // 一个请求只允许一种授权，绝不把两类权限合并到同一 SDK 上下文。
+        if (attributes.get(VerifiedActionContext.KEY) instanceof VerifiedActionContext action) {
+            return attributes.containsKey(KEY) ? McpTransportContext.EMPTY
+                    : McpTransportContext.create(Map.of(VerifiedActionContext.KEY, action));
+        }
+        // 返回已验证的 MCP 身份信息
         return attributes.get(KEY) instanceof VerifiedMcpContext verified
                 ? McpTransportContext.create(Map.of(KEY, verified)) : McpTransportContext.EMPTY;
     }

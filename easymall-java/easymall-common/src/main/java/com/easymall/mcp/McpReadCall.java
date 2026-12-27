@@ -7,6 +7,8 @@ import java.util.regex.Pattern;
  * 内部 MCP 只读调用契约。Web 选择枚举，MCP 依据实际收到的工具名反查同一枚举。
  * 权限和资源字段由代码决定。请求参数中没有用户身份、scope、票据或目标服务的入口。
  * 这里声明允许验证的操作，不会把它们注册成可供模型使用的业务工具。
+ * @param operation MCP操作
+ * @param resourceId 资源编号(如订单号等)
  */
 public record McpReadCall(Operation operation, String resourceId) {
     /** 工具 schema 和服务端参数校验使用同一条编号规则，修改允许的格式时两端一起生效。 */

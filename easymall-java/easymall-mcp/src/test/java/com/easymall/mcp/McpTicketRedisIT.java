@@ -1,5 +1,9 @@
 package com.easymall.mcp;
 
+import com.easymall.action.AiActionRequest;
+import com.easymall.action.AiActionStatus;
+import com.easymall.action.AiActionType;
+
 import com.easymall.config.McpServiceAuthenticationFilter;
 import com.easymall.security.CurrentUser;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -64,6 +68,32 @@ class McpTicketRedisIT {
     @AfterAll
     void disconnect() {
         factory.destroy();
+    }
+
+    @Test
+    void actionTicketIsSingleUseAndCannotChangeResourceOrPurpose() {
+        // 合成已领取的动作，仅验证 Redis 票据授权。数据库中的确认审计由跨进程集成测试单独验证。
+        String id = UUID.randomUUID().toString();
+        var action = new AiActionRequest(id, USER.userId(), "chat", 1, AiActionType.CANCEL_ORDER,
+                "payment", "{}", 1, "a".repeat(64), AiActionStatus.EXECUTING, null,
+                UUID.randomUUID().toString(), null, "EXECUTING", 1);
+        var cancel = new McpActionCall(McpActionCall.Operation.CANCEL, id);
+        var lookup = new McpActionCall(McpActionCall.Operation.LOOKUP, id);
+        var write = tickets.issueAction(action, cancel);
+        var read = tickets.issue(USER, ORDER);
+        var check = tickets.issueAction(action, lookup);
+        assertThat(tickets.consumeAction(read, cancel)).isEmpty();
+        assertThat(tickets.consume(write, ORDER)).isEmpty();
+        assertThat(tickets.consumeAction(check, cancel)).isEmpty();
+        assertThat(tickets.consumeAction(write, lookup)).isEmpty();
+        // 相同动作编号也不能替换业务，失败尝试不能消费原有的有效关单票据。
+        assertThat(tickets.consumeAction(write, new McpActionCall(McpActionCall.Operation.REFUND, id))).isEmpty();
+        assertThat(tickets.consumeAction(write, new McpActionCall(cancel.operation(), UUID.randomUUID().toString()))).isEmpty();
+        assertThat(tickets.consumeAction(new McpCallTicket(write.value(), read.requestId()), cancel)).isEmpty();
+        assertThat(tickets.consumeAction(write, cancel)).contains(McpActionCall.Grant.of(action));
+        assertThat(tickets.consumeAction(write, cancel)).isEmpty();
+        assertThat(tickets.consumeAction(check, lookup)).contains(McpActionCall.Grant.of(action));
+        assertThat(tickets.consume(read, ORDER)).contains(USER.userId());
     }
 
     @Test
@@ -144,7 +174,8 @@ class McpTicketRedisIT {
         var server = McpServer.sync(transport).serverInfo("isolated-test", "1")
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(false).build()).tools(probe).build();
         var handler = WebHttpHandlerBuilder.webHandler(RouterFunctions.toWebHandler(transport.getRouterFunction()))
-                .filter(new McpServiceAuthenticationFilter(serviceToken), configuration.mcpToolAuthorizationFilter(redis))
+                .filter(new McpServiceAuthenticationFilter(serviceToken),
+                        configuration.mcpToolAuthorizationFilter(redis, java.util.Optional.empty()))
                 .build();
         var listener = HttpServer.create().host("127.0.0.1").port(0)
                 .handle(new ReactorHttpHandlerAdapter(handler)).bindNow(Duration.ofSeconds(10));
@@ -193,7 +224,7 @@ class McpTicketRedisIT {
         var args = Path.of(System.getProperty("ai.mcp.web.args")).toAbsolutePath();
         var output = dir.resolve("web-probe.log");
         var process = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
-                "@" + args, "com.easymall.mcp.McpReadClientProbe", Integer.toString(port), mode)
+                "@" + args, "com.easymall.mcp.McpReadClientProbe", Integer.toString(port), mode, dir.toString())
                 .redirectErrorStream(true).redirectOutput(output.toFile());
         process.environment().put("EASYMALL_TEST_SERVICE", serviceToken);
         var child = process.start();

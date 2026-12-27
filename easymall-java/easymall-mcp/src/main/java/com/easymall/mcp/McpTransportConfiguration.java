@@ -1,5 +1,18 @@
 package com.easymall.mcp;
 
+import com.easymall.action.ActionExecutor;
+import com.easymall.action.LocalCancellationExecutor;
+import com.easymall.action.LocalRefundExecutor;
+import com.easymall.mappers.RefundRequestMapper;
+import com.easymall.refund.RefundService;
+import com.easymall.action.McpActionHandler;
+import com.easymall.entity.po.OrderInfo;
+import com.easymall.entity.query.OrderInfoQuery;
+import com.easymall.mappers.AiActionMapper;
+import com.easymall.mappers.OrderInfoMapper;
+import com.easymall.service.OrderInfoService;
+import java.util.Optional;
+
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.json.jackson.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.transport.WebFluxStreamableServerTransportProvider;
@@ -17,9 +30,32 @@ import java.time.Duration;
 @ConditionalOnProperty(prefix = "spring.ai.mcp.server", name = "protocol", havingValue = "STREAMABLE")
 public class McpTransportConfiguration {
     @Bean
-    McpToolAuthorizationFilter mcpToolAuthorizationFilter(StringRedisTemplate redis) {
+    McpToolAuthorizationFilter mcpToolAuthorizationFilter(StringRedisTemplate redis, Optional<McpActionTools> actions) {
         // MCP 只使用核销逻辑。有效期以 Web 创建的 Redis 键剩余时间为准。
-        return new McpToolAuthorizationFilter(new McpCallTicketService(redis, Duration.ofSeconds(30)));
+        return new McpToolAuthorizationFilter(new McpCallTicketService(redis, Duration.ofSeconds(30)), actions.map(McpActionTools::operations).orElseGet(java.util.Set::of));
+    }
+
+    /** 取消与退款分别受开关控制，未启用的操作不注册执行器、工具或票据核销权限。 */
+    @Bean
+    @ConditionalOnProperty(prefix = "ai.action", name = {"enabled", "cancel-order-enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    LocalCancellationExecutor cancelHandler(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, OrderInfoService service) {
+        return new LocalCancellationExecutor(orders, service);
+    }
+
+    @Bean
+    @ConditionalOnProperty(prefix = "ai.action", name = {"enabled", "refund-enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    LocalRefundExecutor refundHandler(RefundRequestMapper requests, RefundService service) {
+        return new LocalRefundExecutor(requests, service);
+    }
+
+    /** MCP 进程中的执行器只调用本进程业务服务。没有业务开关时，工具集合为空。 */
+    @Bean
+    @ConditionalOnProperty(name = "ai.action.enabled", havingValue = "true")
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    McpActionTools mcpActionTools(AiActionMapper actions, org.springframework.beans.factory.ObjectProvider<ActionExecutor> enabled) {
+        return new McpActionTools(new McpActionHandler(actions, enabled.stream().toArray(ActionExecutor[]::new)));
     }
 
     @Bean

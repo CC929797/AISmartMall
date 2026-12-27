@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * 服务端只注册三个同步只读处理器。SDK 的同步工具由工作线程执行，数据库访问不放进 WebFlux 过滤器。
+ * 默认注册三个同步只读处理器。SDK 的同步工具由工作线程执行，数据库访问不放进 WebFlux 过滤器。
  * 显式声明工具列表，未来增加枚举常量不会自动开放新工具。身份仅从本次 HTTP 校验结果取得。
  */
 @Configuration(proxyBeanMethods = false)
@@ -25,11 +25,14 @@ public class McpReadTools {
     private static final ObjectMapper JSON = new ObjectMapper();
 
     @Bean
-    List<SyncToolSpecification> mallReadTools(McpReadService mcpReadService) {
-        return List.of(
+    List<SyncToolSpecification> mallTools(McpReadService mcpReadService, Optional<McpActionTools> actions) {
+        // Spring AI 按工具列表注册。保留三个只读工具，仅在服务端显式开启后追加两个受控动作工具。
+        var reads = List.of(
                 tool(Operation.PRODUCT_DETAIL, "查询已上架商品的名称、封面、规格及各规格实价", mcpReadService),
                 tool(Operation.PRODUCT_STOCK, "按商品编号查询每个可见 SKU 的库存状态", mcpReadService),
                 tool(Operation.ORDER_SUMMARY, "按主订单号查询当前用户的近期订单摘要", mcpReadService));
+        return java.util.stream.Stream.concat(reads.stream(),
+                actions.stream().flatMap(tools -> tools.specifications().stream())).toList();
     }
     /**
      * 定义工具名称

@@ -14,9 +14,17 @@ import java.util.List;
  * @param reason 取消原因
  * @param reviewContent 评价文本
  * @param rating 星级
+ * @param refundSourceHash 退款时额外固定成交商品、SKU、支付单和渠道。仅保存摘要，旧卡缺少该字段时仍可读取。
  */
 public record ActionSnapshot(String ruleVersion, List<Item> items, String currency,
-                             String reason, String reviewContent, Integer rating) {
+                             String reason, String reviewContent, Integer rating,
+                             @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                             String refundSourceHash) {
+    /** 非退款动作沿用原构造方式和序列化结果，保证已有取消提案的快照仍能通过校验。 */
+    public ActionSnapshot(String ruleVersion, List<Item> items, String currency,
+                          String reason, String reviewContent, Integer rating) {
+        this(ruleVersion, items, currency, reason, reviewContent, rating, null);
+    }
     /**
      * 防止调用方在展示之后修改列表。金额、状态和是否允许部分退款由对应业务策略核实。
      */

@@ -1990,6 +1990,42 @@ class ChatResponseBoundaryTest {
         verifyNoInteractions(remote, orders);
     }
 
+    /**
+     * 模拟意图模型把否定、部分退款和错误编号都当作 REFUND 的情形。
+     * 这些原话已经足够决定回复，不应再向模型询问，也不能查订单或创建待确认提案。
+     */
+    @ParameterizedTest
+    @CsvSource({"不要给我退款,本次不会", "给我退款10元,实付小计", "退款 A1_0,编号格式",
+            "请先别帮我申请退款了。,本次不会", "我不想退款了,本次不会", "给我退款 １２．５０ 块钱,实付小计",
+            "给订单 A1 退款10元,实付小计", "明细 A1_2 只退一件,全部件数", "帮我退两件,全部件数",
+            "退款 A1_1_2,编号格式", "给明细 A1 申请退款,编号格式", "给明细 A1_00 申请退款,编号格式",
+            "退款 A1_1 A1_2,一次", "退款 A1_1、A1_2,一次"})
+    void unsupportedRefundRequestsExplainTheReasonBeforeIntent(String question, String expected) {
+        var resolver = mock(com.easymall.service.OrderRefundService.class);
+        ReflectionTestUtils.setField(component, "orderRefundService", resolver);
+        when(call.content()).thenReturn("{\"intent\":\"REFUND\"}");
+        message.setUserMessage(question);
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("chat");
+        assertThat(answer.text()).contains(expected).doesNotContain("点击「退款」", "已退款", "已撤销", "已取消");
+        verifyNoInteractions(resolver, orders, vectors, call);
+    }
+
+    /** 本轮明确退款只创建待确认卡，不让模型决定明细、金额或直接执行业务。 */
+    @Test void explicitRefundStopsAtProposal() {
+        var resolver = mock(com.easymall.service.OrderRefundService.class);
+        ReflectionTestUtils.setField(component, null, resolver, com.easymall.service.OrderRefundService.class);
+        message.setUserMessage("请帮我给订单明细 A1_2 申请退款");
+        var target = new com.easymall.entity.dto.OrderToolTarget(null, "A1_2", null);
+        when(resolver.prepare(message, target)).thenReturn(
+                new com.easymall.service.OrderRefundService.Card("refund-id", List.of()));
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("refund_proposal");
+        assertThat(answer.text()).contains("refund-id").doesNotContain("businessRequestId", "ownerId");
+        verify(execution).requireCaller(message.getUserId(), 123);
+        verifyNoInteractions(orders, call);
+    }
+
     @Test
     void cancelIntentOnlyReturnsProposalAndNeverCallsOrderService() {
         // 真实聊天路由配合模拟的意图响应：提案创建即结束，不把执行权或支付组交给模型。
