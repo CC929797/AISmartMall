@@ -4,6 +4,8 @@ import com.easymall.action.ActionExecutor;
 import com.easymall.action.LocalCancellationExecutor;
 import com.easymall.action.LocalRefundExecutor;
 import com.easymall.action.LocalReceiptExecutor;
+import com.easymall.action.LocalReviewExecutor;
+import com.easymall.service.OrderCommentService;
 import com.easymall.mappers.RefundRequestMapper;
 import com.easymall.refund.RefundService;
 import com.easymall.action.McpActionExecutor;
@@ -85,6 +87,19 @@ public class AiActionConfiguration {
     public AiActionService aiActionService(AiActionMapper mapper, PlatformTransactionManager manager,
             ObjectProvider<ActionExecutor> executors, @Value("${ai.action.confirmation-ttl:5m}") Duration lifetime) {
         return new AiActionService(mapper, manager, executors.orderedStream().toList(), lifetime);
+    }
+
+    /** 每次部署只启用一种评价执行路径。MCP 不可用时不会改走本地补发。 */
+    @Bean
+    @ConditionalOnProperty(name = "ai.action.review-enabled", havingValue = "true")
+    public ActionExecutor reviewExecutor(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, AiActionMapper actions,
+            OrderCommentService comments, PlatformTransactionManager manager, ObjectProvider<McpActionClient> client,
+            @Value("${ai.action.executor:local}") String executor) {
+        return switch (executor) {
+            case "local" -> new LocalReviewExecutor(orders, actions, comments, manager);
+            case "mcp" -> McpActionExecutor.review(orders, client.getObject());
+            default -> throw new IllegalArgumentException("ai.action.executor 仅支持 local 或 mcp");
+        };
     }
 
     /**

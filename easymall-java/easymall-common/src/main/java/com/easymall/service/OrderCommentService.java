@@ -80,6 +80,9 @@ public interface OrderCommentService {
 	 */
     void postComment(String userId, String orderId, String commentContent, String commentImages,Integer star);
 
+    /** 按用户确认的成交明细发表文字首评。主订单仍只允许一次首评。 */
+    void postItemComment(String userId, String orderId, String itemId, String content, Integer star);
+
 	/**
 	 * 追加评价
 	 * @param userId 用户ID

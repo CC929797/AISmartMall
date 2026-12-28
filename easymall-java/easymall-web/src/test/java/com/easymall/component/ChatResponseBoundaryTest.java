@@ -2059,6 +2059,47 @@ class ChatResponseBoundaryTest {
         verifyNoInteractions(orders, call);
     }
 
+    /** 用户在找口碑好的商品时，不能把“评价”一词视为发表请求。 */
+    @ParameterizedTest
+    @ValueSource(strings = {"帮我找评价好的女装", "我想买一款评价比较好的鱼竿"})
+    void ratingPreferenceStaysInShopping(String text) {
+        // B03 这里只模拟分类结果和目录，检查首评入口不会拦截导购请求。
+        var reviews = mock(com.easymall.service.OrderReviewService.class);
+        ReflectionTestUtils.setField(component, "orderReviewService", reviews);
+        message.setUserMessage(text);
+        String keyword = text.contains("女装") ? "女装" : "鱼竿";
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\",\"data\":\"" + keyword + "\"}");
+        when(vectors.similaritySearch(any(SearchRequest.class))).thenReturn(List.of());
+        assertThat(component.answer(message, execution, ignored -> {}).block().bizType()).isEqualTo("product_search");
+        verifyNoInteractions(reviews);
+    }
+
+    /** A05 从多行原话进入聊天主入口，实际编号不能被填进评价正文。 */
+    @Test void pastedReviewNumberRoutesToEditor() {
+        var reviews = mock(com.easymall.service.OrderReviewService.class);
+        ReflectionTestUtils.setField(component, "orderReviewService", reviews);
+        String id = "20261228" + "A".repeat(22) + "_1";
+        message.setUserMessage("我想要评价明细号\r\n " + id);
+        when(reviews.prepare(message, new com.easymall.service.OrderReviewService.Request(null, id, null, null, "")))
+                .thenReturn(new com.easymall.service.OrderReviewService.Card(List.of(), null, ""));
+        assertThat(component.answer(message, execution, ignored -> {}).block().bizType()).isEqualTo("review_proposal");
+        verifyNoInteractions(call);
+    }
+
+    /** 只说五星好评时只返回编辑卡，不编造体验，也不调用普通意图模型或执行写入。 */
+    @Test void reviewOnlyReturnsCandidateCard() {
+        var reviews = mock(com.easymall.service.OrderReviewService.class);
+        ReflectionTestUtils.setField(component, "orderReviewService", reviews);
+        message.setUserMessage("帮我给刚刚购买的鱼竿写一个五星好评。");
+        when(reviews.prepare(message, new com.easymall.service.OrderReviewService.Request(null, null, "鱼竿", 5, "")))
+                .thenReturn(new com.easymall.service.OrderReviewService.Card(List.of(), 5, ""));
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("review_proposal");
+        assertThat(answer.text()).contains("\"rating\":5").doesNotContain("已发表", "actionId");
+        verify(execution).requireCaller(message.getUserId(), 123);
+        verifyNoInteractions(orders, call);
+    }
+
     /** 否定句不能再被模型判为办理收货，尤其不能提示用户点击与意愿相反的按钮。 */
     @Test void declinedReceiptDoesNotReachTheModel() {
         var resolver = mock(com.easymall.service.OrderReceiptService.class);

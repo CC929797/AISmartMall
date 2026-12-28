@@ -25,7 +25,10 @@ public record McpActionCall(Operation operation, String actionId) {
         REFUND_LOOKUP("lookupOrderItemRefund", "order:refund:lookup", AiActionType.REFUND, true),
         // 收货只绑定已确认的主单。查证使用独立权限，不接受退款或关单票据。
         RECEIPT("confirmOrderReceipt", "order:receipt", AiActionType.CONFIRM_RECEIPT, false),
-        RECEIPT_LOOKUP("lookupOrderReceipt", "order:receipt:lookup", AiActionType.CONFIRM_RECEIPT, true);
+        RECEIPT_LOOKUP("lookupOrderReceipt", "order:receipt:lookup", AiActionType.CONFIRM_RECEIPT, true),
+        // 发表与查证分开授权。MCP 只接受动作号，不能通过工具参数更改明细、正文或星级。
+        REVIEW("publishProductReview", "order:review", AiActionType.PRODUCT_REVIEW, false),
+        REVIEW_LOOKUP("lookupProductReview", "order:review:lookup", AiActionType.PRODUCT_REVIEW, true);
 
         // 类型决定允许读取的动作和业务服务，用途决定是否有写权限。不同票据不能交叉使用。
         private final AiActionType type;
@@ -40,6 +43,7 @@ public record McpActionCall(Operation operation, String actionId) {
                 case CANCEL, LOOKUP -> CANCEL;
                 case REFUND, REFUND_LOOKUP -> REFUND;
                 case RECEIPT, RECEIPT_LOOKUP -> RECEIPT;
+                case REVIEW, REVIEW_LOOKUP -> REVIEW;
             };
         }
 

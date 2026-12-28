@@ -10,6 +10,7 @@ import com.easymall.mappers.AiActionMapper;
 import com.easymall.mappers.OrderInfoMapper;
 import com.easymall.service.McpReadService;
 import com.easymall.service.OrderInfoService;
+import com.easymall.service.OrderCommentService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.WebFluxStreamableServerTransportProvider;
@@ -61,11 +62,15 @@ class McpActionToolsIT {
     private final RefundService refunds = mock(RefundService.class);
     private final RefundRequestMapper requests = mock(RefundRequestMapper.class);
 
-    /** 从仅开放关单逐项增加退款和收货，验证丢失回执后只能使用对应动作的查证票。 */
-    @ParameterizedTest @EnumSource(value = AiActionType.class, names = {"CANCEL_ORDER", "REFUND", "CONFIRM_RECEIPT"})
+    // 这里验证真实 HTTP、票据与工具调度。评价写入的真实事务由 ReviewMySqlIT 单独覆盖。
+    private final OrderCommentService comments = mock(OrderCommentService.class);
+
+    /** 四类写操作丢失回执后只能使用各自的查证票。 */
+    @ParameterizedTest @EnumSource(AiActionType.class)
     void committedActionIsLookedUpAfterServerRestart(AiActionType type, @TempDir Path dir) throws Exception {
         boolean refund = type == AiActionType.REFUND;
         boolean receipt = type == AiActionType.CONFIRM_RECEIPT;
+        boolean review = type == AiActionType.PRODUCT_REVIEW;
         var address = new RedisStandaloneConfiguration("127.0.0.1", 16379);
         address.setDatabase(13);
         var factory = new LettuceConnectionFactory(address);
@@ -81,7 +86,7 @@ class McpActionToolsIT {
             }
             String chat = UUID.randomUUID().toString();
             db.update("INSERT INTO agent_message(message_id,user_id,conversation_id,send_time,user_message) VALUES(1,'virtualA',?,NOW(),?)",
-                    chat, receipt ? "确认收货" : refund ? "我要退款" : "取消");
+                    chat, review ? "评价" : receipt ? "确认收货" : refund ? "我要退款" : "取消");
             var sql = new SqlSessionFactoryBean();
             sql.setDataSource(ds);
             sql.setMapperLocations(new ClassPathResource("com/easymall/mappers/AiActionMapper.xml"),
@@ -114,6 +119,7 @@ class McpActionToolsIT {
             var lines = List.of(new ActionSnapshot.Item("A1", "A1_1", "测试商品", "规格一", 1, BigDecimal.TEN, "a".repeat(64)));
             when(orders.receiptLines("virtualA", "A1")).thenReturn(lines);
             when(orders.selectOrderForUpdate("A1")).thenReturn(order);
+            when(orders.reviewLines("virtualA", "A1", "A1_1", null)).thenReturn(lines);
             var calls = new ArrayList<McpActionCall.Operation>();
             McpActionExecutor.Client client = (action, call) -> {
                 calls.add(call.operation());
@@ -130,12 +136,15 @@ class McpActionToolsIT {
                 // 明确在取得有效响应后注入丢包，让工作流无法保存第一次结果。
                 throw new IllegalStateException("模拟已提交但回执丢失");
             };
-            var executor = receipt ? McpActionExecutor.receipt(orders, client)
+            var executor = review ? McpActionExecutor.review(orders, client)
+                    : receipt ? McpActionExecutor.receipt(orders, client)
                     : refund ? McpActionExecutor.refund(requests, client) : new McpActionExecutor(orders, client);
             var actions = new AiActionService(mapper, manager, List.of(executor), Duration.ofMinutes(5));
-            var snapshot = receipt ? LocalReceiptExecutor.snapshot(lines)
+            var snapshot = review ? LocalReviewExecutor.snapshot(lines.getFirst(), "手感不错", 4)
+                    : receipt ? LocalReceiptExecutor.snapshot(lines)
                     : refund ? line.snapshot() : LocalCancellationExecutor.snapshot("virtualA", "P1", List.of(order));
-            var id = actions.create("virtualA", chat, 1, executor.type(), receipt ? "A1" : refund ? line.orderItemId() : "P1", snapshot).actionId();
+            var target = receipt ? "A1" : (refund || review) ? line.orderItemId() : "P1";
+            var id = actions.create("virtualA", chat, 1, executor.type(), target, snapshot).actionId();
             assertThat(actions.confirm("virtualA", id).status()).isEqualTo(UNKNOWN);
             assertThat(actions.confirm("virtualA", id).status()).isEqualTo(UNKNOWN);
             // 服务端和 Web 工作流均重新创建，只允许通过新会话和查证票取得原结果。
@@ -143,7 +152,12 @@ class McpActionToolsIT {
             var restarted = new AiActionService(mapper, manager, List.of(executor), Duration.ofMinutes(5));
             restarted.recoverDue();
             assertThat(restarted.get("virtualA", id).status()).isEqualTo(SUCCEEDED);
-            if (receipt) {
+            if (review) {
+                // 丢包、重复点击、重启查证后，原文与星级只交给业务服务一次。
+                assertThat(calls).containsExactly(McpActionCall.Operation.REVIEW, McpActionCall.Operation.REVIEW_LOOKUP);
+                verify(comments).postItemComment("virtualA", "A1", "A1_1", "手感不错", 4);
+                verifyNoInteractions(service, refunds);
+            } else if (receipt) {
                 assertThat(calls).containsExactly(McpActionCall.Operation.RECEIPT, McpActionCall.Operation.RECEIPT_LOOKUP);
                 verify(service).confirmOrder("virtualA", "A1");
                 verifyNoInteractions(refunds);
@@ -164,6 +178,7 @@ class McpActionToolsIT {
     /** 每次启动独立的 Spring 上下文和 HTTP 监听，关闭后不保留旧 SDK 会话。 */
     private void runServer(Path dir, AiActionMapper mapper, StringRedisTemplate redis, McpActionCall.Operation op,
                            DataSourceTransactionManager manager) {
+        boolean review = op.type() == AiActionType.PRODUCT_REVIEW;
         boolean receipt = op.type() == AiActionType.CONFIRM_RECEIPT;
         boolean refund = receipt || op.type() == AiActionType.REFUND;
         new ReactiveWebApplicationContextRunner()
@@ -175,19 +190,22 @@ class McpActionToolsIT {
                 .withBean(DataSourceTransactionManager.class, () -> manager)
                 .withBean(OrderInfoMapper.class, () -> orders)
                 .withBean(OrderInfoService.class, () -> service)
+                .withBean(OrderCommentService.class, () -> comments)
                 .withBean(RefundService.class, () -> refunds)
                 .withBean(RefundRequestMapper.class, () -> requests)
                 .withBean(McpReadService.class, () -> mock(McpReadService.class))
                 .withPropertyValues("spring.ai.mcp.server.enabled=true", "spring.ai.mcp.server.type=SYNC",
                         "spring.ai.mcp.server.protocol=STREAMABLE", "spring.ai.mcp.server.streamable-http.mcp-endpoint=/mcp",
                         "ai.action.enabled=true", "ai.action.cancel-order-enabled=true", "ai.action.executor=mcp",
-                        "ai.action.refund-enabled=" + refund, "ai.action.confirm-receipt-enabled=" + receipt)
+                        "ai.action.refund-enabled=" + refund, "ai.action.confirm-receipt-enabled=" + receipt,
+                        "ai.action.review-enabled=" + review)
                 .run(context -> {
                     assertThat(context).hasNotFailed().hasSingleBean(McpActionTools.class);
                     var tools = context.getBean(McpSyncServer.class).listTools();
                     var writes = new ArrayList<>(List.of(McpActionCall.Operation.CANCEL.tool()));
                     if (refund) writes.add(McpActionCall.Operation.REFUND.tool());
                     if (receipt) writes.add(McpActionCall.Operation.RECEIPT.tool());
+                    if (review) writes.add(McpActionCall.Operation.REVIEW.tool());
                     assertThat(tools).hasSize(3 + writes.size() * 2);
                     assertThat(tools.stream().filter(tool -> !tool.annotations().readOnlyHint()).map(tool -> tool.name()))
                             .containsExactlyInAnyOrderElementsOf(writes);

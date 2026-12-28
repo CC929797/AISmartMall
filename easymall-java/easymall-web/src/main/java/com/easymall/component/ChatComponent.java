@@ -149,6 +149,10 @@ public class ChatComponent {
     /** 只在收货开关开启时接入提案，模型返回 CONFIRM_RECEIPT 仍只能提供普通操作指引。 */
     @Autowired(required = false)
     private OrderReceiptService orderReceiptService;
+
+    /** 独立开关。模型识别的 PRODUCT_REVIEW 仍然只能给操作指引，不能代表用户发表。 */
+    @Autowired(required = false)
+    private OrderReviewService orderReviewService;
     @Resource
     private PromptVersionService promptVersionService;
     @Resource
@@ -205,6 +209,22 @@ public class ChatComponent {
                     var card = orderReceiptService.prepare(message, receipt);
                     // 返回待确认卡
                     return Answer.card(UserIntentEnum.RECEIPT_PROPOSAL, List.of(card), List.of());
+                } catch (com.easymall.exception.BusinessException rejected) {
+                    return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
+                }
+            });
+        }
+        // 只有明确的写评价请求才进入本人购买明细查询。此阶段只展示候选，连待确认动作也不会创建。
+        var review = OrderReviewService.parse(message.getUserMessage());
+        if (orderReviewService != null && review != null) {
+            return stages.blocking(message, execution, Phase.QUERY, () -> {
+                // 核验任务身份
+                execution.requireCaller(message.getUserId(), message.getMessageId());
+                try {
+                    // 准备写评价的卡片
+                    var card = orderReviewService.prepare(message, review);
+                    // 返回确认卡片
+                    return Answer.card(UserIntentEnum.REVIEW_PROPOSAL, List.of(card), List.of());
                 } catch (com.easymall.exception.BusinessException rejected) {
                     return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
                 }

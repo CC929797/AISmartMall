@@ -21,6 +21,15 @@ public interface AiActionMapper {
     /** 仅在确认收货业务事务内写入本动作的主单号。与订单状态及销量一起提交或回滚。 */
     int bindReceipt(@Param("a") AiActionRequest action);
 
+    /** 与首评同事务绑定明细号。只有此动作写入的评价才能作为成功凭据。 */
+    int bindReview(@Param("a") AiActionRequest action);
+
+    /** 只在旧版本已撤销的事务内追加新版本，版次由数据库计算，不接受客户端传值。 */
+    int reviseReview(@Param("a") AiActionRequest action, @Param("previous") String previous, @Param("ttl") long ttl);
+
+    /** 恢复最新版本，包括已放弃和已过期的版本，避免重新打开会话时复活旧卡。 */
+    AiActionRequest latestReview(@Param("owner") String owner, @Param("message") int message);
+
     /** MCP 每次回源检查确认审计。只读查询不跨支付渠道调用持有行锁，写入前仍由各业务事务抢占。 */
     AiActionRequest confirmedAction(@Param("type") com.easymall.action.AiActionType type, @Param("owner") String owner, @Param("id") String id,
                                           @Param("tool") String tool);

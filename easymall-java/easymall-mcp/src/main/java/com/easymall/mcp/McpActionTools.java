@@ -38,6 +38,9 @@ final class McpActionTools {
             // 查证只能读取原动作的提交凭据，不能从已完成的主单反推哪张卡执行了收货。
             case RECEIPT -> "确认用户已核对的主订单收货";
             case RECEIPT_LOOKUP -> "仅查证本动作的收货结果";
+            // 工具描述明确区分有副作用的发表和只读查证。
+            case REVIEW -> "发表用户已确认的商品文字首评";
+            case REVIEW_LOOKUP -> "仅查证本动作的首评发表结果";
         })).toList();
     }
 

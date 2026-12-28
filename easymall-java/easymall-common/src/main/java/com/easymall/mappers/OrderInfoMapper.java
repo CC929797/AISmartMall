@@ -11,6 +11,10 @@ import java.util.List;
  */
 public interface OrderInfoMapper<T,P> extends BaseMapper<T,P> {
 
+	/** 候选列表、生成确认卡和实际发表复用同一组资格条件。owner 必须取自登录身份。 */
+	List<com.easymall.action.ActionSnapshot.Item> reviewLines(@Param("owner") String owner,
+			@Param("orderId") String orderId, @Param("itemId") String itemId, @Param("keyword") String keyword);
+
     /** 候选列表以主订单为单位分页，禁止先截断明细再推算整组影响范围。 */
     default List<T> cancelCandidates(String owner, String orderId) {
         // 与下单时写入 payment_expires_at 的 Date 使用相同 JDBC 时区，避免 MySQL 会话 NOW() 时差。

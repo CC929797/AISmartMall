@@ -88,6 +88,8 @@ class CommentInputBoundaryTest {
 
     @Test
     void validMaximumContentAndFiveImagesStillCreateAnOwnedReview() {
+        // 正常插入会返回一条受影响记录。未设桩时 Mockito 返回 0，表示数据库没有保存评价。
+        when(comments.insert(any())).thenReturn(1);
         configureOwnedOrder(OrderCommentStatusEnum.NOT_EVALUATED.getStatus());
         OrderItem item = new OrderItem();
         item.setProductId("PRODUCT001");

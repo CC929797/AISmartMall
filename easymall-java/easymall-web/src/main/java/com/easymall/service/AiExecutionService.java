@@ -256,6 +256,8 @@ public class AiExecutionService {
                     || UserIntentEnum.REFUND_PROPOSAL.getKey().equals(bizType)
                     // 前端收到结构化候选或动作编号后，按当前登录用户读取收货状态。
                     || UserIntentEnum.RECEIPT_PROPOSAL.getKey().equals(bizType)
+                    // 评价候选按结构化消息传输，避免把成交明细当成 Markdown。
+                    || UserIntentEnum.REVIEW_PROPOSAL.getKey().equals(bizType)
                     || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {

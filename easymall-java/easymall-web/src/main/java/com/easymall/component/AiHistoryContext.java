@@ -113,6 +113,8 @@ public class AiHistoryContext {
                 case REFUND_PROPOSAL -> "曾展示明细退款卡片，实际退款结果请查看当前卡片状态。";
                 // 收货结果可能在消息结束之后改变，不能从候选或旧卡推断订单已经完成。
                 case RECEIPT_PROPOSAL -> "曾展示收货卡片，是否已确认收货请查看卡片实时状态。";
+                // 候选明细和草稿不进入模型历史，也不能据此认定已经发表。
+                case REVIEW_PROPOSAL -> "曾展示商品评价编辑卡，发表结果以当前卡片状态为准。";
                 default -> round.answer();
             };
             if (round.question() == null || round.question().isBlank() || reply == null || reply.isBlank()) {
@@ -209,6 +211,9 @@ public class AiHistoryContext {
                 type = UserIntentEnum.REFUND_PROPOSAL;
             } else if (UserIntentEnum.RECEIPT_PROPOSAL.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.RECEIPT_PROPOSAL;
+            } else if (UserIntentEnum.REVIEW_PROPOSAL.getKey().equals(message.getBizType())) {
+                // 评价原话也可能含订单号和个人体验。后续聊天只需要知道上一轮展示过编辑卡。
+                return new Round("用户请求评价商品。", null, UserIntentEnum.REVIEW_PROPOSAL, List.of(), false);
             } else if (UserIntentEnum.QUERY_ORDER.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.QUERY_ORDER;
             }

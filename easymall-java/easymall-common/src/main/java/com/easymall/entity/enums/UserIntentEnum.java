@@ -14,6 +14,8 @@ public enum UserIntentEnum {
     REFUND_PROPOSAL("refund_proposal", "明细退款确认"),
     /** 只代表已展示收货候选或确认卡，订单完成状态由动作接口回查。 */
     RECEIPT_PROPOSAL("receipt_proposal", "确认收货"),
+    // 候选卡仅允许进入编辑页面，不代表用户已经授权发表。
+    REVIEW_PROPOSAL("review_proposal", "商品评价"),
     // 已核验的政策正文及来源快照，沿用业务卡片协议，不进入历史知识依据。
     FAQ("faq", "政策问答"),
     CHAT("chat", "普通聊天");

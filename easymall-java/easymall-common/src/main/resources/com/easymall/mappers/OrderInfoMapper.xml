@@ -3,6 +3,20 @@
     "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="com.easymall.mappers.OrderInfoMapper">
 
+	<!-- 查本人已完成、未首评的订单。只使用成交时的商品名与规格，避免商品改名后评价落到错误 SKU。
+	     LOCATE 按字面搜索；明细号精确查询不受最近二十条限制。 -->
+	<select id="reviewLines" resultType="com.easymall.action.ActionSnapshot$Item" flushCache="true">
+		SELECT o.order_id, i.order_item_id, i.product_name, i.property_info, i.buy_count, i.item_amount,
+		       SHA2(JSON_ARRAY(o.order_status, i.product_id, i.property_value_id_hash), 256) AS receipt_line_hash
+		FROM order_info o JOIN order_item i ON i.order_id=o.order_id AND i.order_item_status=1
+		WHERE o.user_id=#{owner} AND BINARY o.user_id=#{owner} AND o.order_status=3 AND o.comment_status=0
+		  AND NOT EXISTS (SELECT 1 FROM order_comment c WHERE c.order_id=o.order_id)
+		<if test="orderId != null">AND o.order_id=#{orderId} AND BINARY o.order_id=#{orderId}</if>
+		<if test="itemId != null">AND i.order_item_id=#{itemId} AND BINARY i.order_item_id=#{itemId}</if>
+		<if test="keyword != null">AND LOCATE(#{keyword},i.product_name) > 0</if>
+		ORDER BY o.order_time DESC, o.order_id, i.order_item_id LIMIT 20
+	</select>
+
 	<!--实体映射-->
 	<resultMap id="base_result_map" type="com.easymall.entity.po.OrderInfo">
 		<!--订单ID-->

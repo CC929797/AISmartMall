@@ -23,8 +23,26 @@
     </insert>
     <select id="byMessage" resultType="com.easymall.action.AiActionRequest">
         SELECT <include refid="columns"/> FROM ai_action_request
-        WHERE owner_id=#{owner} AND message_id=#{message} FOR UPDATE
+        WHERE owner_id=#{owner} AND message_id=#{message} ORDER BY created_at DESC LIMIT 1 FOR UPDATE
     </select>
+    <!-- 只有评价允许修订。读取时使用单调递增的版次，避免两张卡创建时间恰好相同。 -->
+    <select id="latestReview" resultType="com.easymall.action.AiActionRequest" flushCache="true">
+        SELECT <include refid="columns"/> FROM ai_action_request
+        WHERE owner_id=#{owner} AND message_id=#{message} AND action_type='PRODUCT_REVIEW'
+        ORDER BY review_revision DESC LIMIT 1
+    </select>
+    <!-- 编辑不覆盖用户之前看过的内容，只从同一用户、同一消息、同一明细的旧版本派生。 -->
+    <insert id="reviseReview">
+        INSERT INTO ai_action_request
+          (action_id,owner_id,conversation_id,message_id,review_revision,action_type,target_id,parameters_snapshot,
+           snapshot_version,parameters_hash,status,expires_at,business_request_id,result,created_at,updated_at)
+        SELECT #{a.actionId},owner_id,conversation_id,message_id,review_revision+1,action_type,target_id,
+               #{a.parametersSnapshot},#{a.snapshotVersion},#{a.parametersHash},'PENDING_CONFIRMATION',
+               TIMESTAMPADD(SECOND,#{ttl},UTC_TIMESTAMP(6)),#{a.businessRequestId},'PENDING_CONFIRMATION',
+               UTC_TIMESTAMP(6),UTC_TIMESTAMP(6)
+        FROM ai_action_request WHERE action_id=#{previous} AND owner_id=#{a.ownerId} AND message_id=#{a.messageId}
+          AND action_type='PRODUCT_REVIEW' AND target_id=#{a.targetId} AND status='CANCELLED' AND result='REPLACED'
+    </insert>
     <select id="lock" resultType="com.easymall.action.AiActionRequest" flushCache="true">
         SELECT <include refid="columns"/> FROM ai_action_request
         WHERE action_id=#{id} AND owner_id=#{owner} FOR UPDATE
@@ -45,6 +63,15 @@
     <update id="bindReceipt">
         UPDATE ai_action_request SET business_result_id=target_id
         WHERE action_id=#{a.actionId} AND owner_id=#{a.ownerId} AND action_type='CONFIRM_RECEIPT'
+          AND target_id=#{a.targetId} AND business_request_id=#{a.businessRequestId}
+          AND parameters_hash=#{a.parametersHash} AND BINARY parameters_snapshot=#{a.parametersSnapshot}
+          AND snapshot_version=#{a.snapshotVersion} AND confirmed_at &lt; expires_at
+          AND status='EXECUTING' AND business_result_id IS NULL
+    </update>
+    <!-- 绑定和写评价在同一事务提交。不能凭订单已评价就推断是本动作发表的。 -->
+    <update id="bindReview">
+        UPDATE ai_action_request SET business_result_id=target_id
+        WHERE action_id=#{a.actionId} AND owner_id=#{a.ownerId} AND action_type='PRODUCT_REVIEW'
           AND target_id=#{a.targetId} AND business_request_id=#{a.businessRequestId}
           AND parameters_hash=#{a.parametersHash} AND BINARY parameters_snapshot=#{a.parametersSnapshot}
           AND snapshot_version=#{a.snapshotVersion} AND confirmed_at &lt; expires_at

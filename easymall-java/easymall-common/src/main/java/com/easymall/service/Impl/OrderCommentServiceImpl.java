@@ -154,6 +154,26 @@ public class OrderCommentServiceImpl implements OrderCommentService {
 	@Override
 	@Transactional(rollbackFor = Exception.class)
 	public void postComment(String userId, String orderId, String commentContent, String commentImages, Integer star) {
+		saveComment(userId, orderId, null, commentContent, commentImages, star);
+	}
+
+	/**
+	 * 助手必须指定已确认的明细；原有订单页仍默认选第一件商品。
+	 */
+	@Override
+	@Transactional(rollbackFor = Exception.class)
+	public void postItemComment(String userId, String orderId, String itemId, String content, Integer star) {
+		// 校验输入
+		if (itemId == null || itemId.isBlank()) {
+			throw new BusinessException("请选择评价商品");
+		}
+		saveComment(userId, orderId, itemId, content, null, star);
+	}
+
+	/**
+	 * 共用归属、状态和唯一性检查。条件更新与评价落库在同一事务内，任一步失败都回滚。
+	 */
+	private void saveComment(String userId, String orderId, String itemId, String commentContent, String commentImages, Integer star) {
 		// 先校验输入，再查询归属和修改状态，MCP 等直接调用也不能绕过规模限制。
 		AiCommentInputs.requireComment(userId, orderId, commentContent, commentImages, star);
 		OrderInfo orderInfo = orderInfoMapper.selectByOrderId(orderId);
@@ -178,13 +198,14 @@ public class OrderCommentServiceImpl implements OrderCommentService {
 			throw new BusinessException("已经评价无法再次评价");
 		}
 
-		//获取到评价主订单里的第一个子订单
+		// 仅从当前订单仍正常的明细中选择，找不到时禁止换成其他商品。
 		OrderItemQuery orderItemQuery = new OrderItemQuery();
 		orderItemQuery.setOrderId(orderId);
 		orderItemQuery.setOrderItemStatus(OrderItemStatusEnum.NORMAL.getStatus());
 		List<OrderItem> orderItems = orderItemMapper.selectList(orderItemQuery);
 		
-		OrderItem orderItem = orderItems.get(0);
+		OrderItem orderItem = orderItems.stream().filter(item -> itemId == null || itemId.equals(item.getOrderItemId()))
+				.findFirst().orElseThrow(() -> new BusinessException("订单明细已失效，请重新选择"));
 
 		OrderComment orderComment = new OrderComment();
 		orderComment.setPropertyInfo(orderItem.getPropertyInfo());
@@ -195,7 +216,9 @@ public class OrderCommentServiceImpl implements OrderCommentService {
 		orderComment.setUserId(userId);
 		orderComment.setCommentTime(new Date());
 		orderComment.setStar(star);
-		orderCommentMapper.insert(orderComment);
+		if (orderCommentMapper.insert(orderComment) != 1) {
+			throw new BusinessException("评价保存失败");
+		}
 	}
 
 	/**

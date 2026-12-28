@@ -42,6 +42,10 @@ class AgentActionControllerTest {
         assertThatThrownBy(() -> mvc.perform(post(PATH + "/confirm"))).hasRootCauseInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> mvc.perform(post(PATH + "/confirm?owner=B").requestAttr(KEY, user)))
                 .hasRootCauseInstanceOf(BusinessException.class);
+        // 评价确认只能传动作号，星级、目标和正文均须来自已经核对的服务端快照。
+        assertThatThrownBy(() -> mvc.perform(post(PATH + "/confirm").requestAttr(KEY, user)
+                .contentType("application/json").content("{\"rating\":1,\"content\":\"改写\",\"orderItemId\":\"A_2\"}")))
+                .hasRootCauseInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> mvc.perform(post(PATH + "/confirm").requestAttr(KEY, user)
                 .contentType("application/json").content("{\"amount\":99}"))).hasRootCauseInstanceOf(BusinessException.class);
         assertThatThrownBy(() -> mvc.perform(post(PATH + "/cancel").requestAttr(KEY, user).param("target", "A1")))

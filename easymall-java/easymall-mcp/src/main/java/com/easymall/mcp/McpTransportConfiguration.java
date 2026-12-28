@@ -4,6 +4,8 @@ import com.easymall.action.ActionExecutor;
 import com.easymall.action.LocalCancellationExecutor;
 import com.easymall.action.LocalRefundExecutor;
 import com.easymall.action.LocalReceiptExecutor;
+import com.easymall.action.LocalReviewExecutor;
+import com.easymall.service.OrderCommentService;
 import org.springframework.transaction.PlatformTransactionManager;
 import com.easymall.mappers.RefundRequestMapper;
 import com.easymall.refund.RefundService;
@@ -59,6 +61,15 @@ public class McpTransportConfiguration {
     LocalReceiptExecutor receiptHandler(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, AiActionMapper actions,
                                         OrderInfoService service, PlatformTransactionManager manager) {
         return new LocalReceiptExecutor(orders, actions, service, manager);
+    }
+
+    /** 总开关、评价授权和远程模式均生效时才注册发表与查证工具。 */
+    @Bean
+    @ConditionalOnProperty(prefix = "ai.action", name = {"enabled", "review-enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    LocalReviewExecutor reviewHandler(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, AiActionMapper actions,
+                                      OrderCommentService comments, PlatformTransactionManager manager) {
+        return new LocalReviewExecutor(orders, actions, comments, manager);
     }
 
     /** MCP 进程中的执行器只调用本进程业务服务。没有业务开关时，工具集合为空。 */

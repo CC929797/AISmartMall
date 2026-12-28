@@ -7,6 +7,8 @@ ai:
     refund-enabled: false
     # 收货按主订单独授权，公共配置默认关闭。
     confirm-receipt-enabled: false
+    # 商品文字首评单独授权，需先升级动作表的评价修订号。
+    review-enabled: false
     enabled: true
     cancel-order-enabled: true
     executor: mcp

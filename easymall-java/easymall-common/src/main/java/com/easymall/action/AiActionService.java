@@ -71,6 +71,19 @@ public final class AiActionService {
     public View create(String owner, String conversation, int message, AiActionType type,
                        String target, ActionSnapshot snapshot) {
         // 校验用户
+        return prepare(owner, conversation, message, type, target, snapshot, null);
+    }
+
+    /** 重新编辑仅允许更改星级和正文。新卡使用独立的动作号、业务请求号、摘要和截止时间。 */
+    public View reviseReview(String owner, String conversation, int message, String target,
+                             ActionSnapshot snapshot, String previous) {
+        if (previous == null || previous.isBlank()) throw new BusinessException("请指定原评价卡");
+        return prepare(owner, conversation, message, AiActionType.PRODUCT_REVIEW, target, snapshot, previous);
+    }
+
+    /** 首次创建和编辑共用执行器校验与快照签名，避免两个入口对可评价资格的判断不一致。 */
+    private View prepare(String owner, String conversation, int message, AiActionType type,
+                         String target, ActionSnapshot snapshot, String previous) {
         requireOwner(owner);
         ActionExecutor executor = handlers.get(type);
         if (executor == null || target == null || target.isBlank() || snapshot == null
@@ -86,8 +99,24 @@ public final class AiActionService {
 
         return tx.execute(transaction -> {
             // 创建AI动作
-            aiActionMapper.create(draft, ttl);
-            AiActionRequest saved = aiActionMapper.byMessage(owner, message);
+            if (previous == null) {
+                aiActionMapper.create(draft, ttl);
+            } else {
+                // 编辑与确认竞争同一行锁。先确认则禁止编辑；先编辑则旧卡终止，后来的点击无法发表。
+                var old = current(owner, previous);
+                var original = decode(old);
+                if (old.actionType() != type || old.messageId() != message || !old.conversationId().equals(conversation)
+                        || !old.targetId().equals(target) || original == null || !original.items().equals(snapshot.items())) {
+                    throw new BusinessException("评价目标已变化，请重新选择");
+                }
+                if (old.status() != PENDING_CONFIRMATION) throw new BusinessException("评价卡已失效，请刷新");
+                var replaced = change(old, CANCELLED, "REPLACED", null, "USER", "EDIT_REVIEW");
+                if (replaced.status() == EXPIRED) return view(replaced);
+                // 插入或审计失败时事务整体回滚，原卡不会变成一张无后继版本的废卡。
+                if (aiActionMapper.reviseReview(draft, previous, ttl) != 1) throw new BusinessException("评价更新失败");
+            }
+            AiActionRequest saved = type == AiActionType.PRODUCT_REVIEW
+                    ? aiActionMapper.latestReview(owner, message) : aiActionMapper.byMessage(owner, message);
             // 唯一键冲突只允许同一消息的原样重试，不能用新目标替换已经展示的内容。
             if (saved == null || !saved.conversationId().equals(conversation) || saved.actionType() != type
                     || !saved.targetId().equals(target) || !saved.parametersSnapshot().equals(raw)) {

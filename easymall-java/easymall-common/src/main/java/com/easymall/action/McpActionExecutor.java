@@ -65,6 +65,12 @@ public final class McpActionExecutor implements ActionExecutor {
                 (owner, target, expected) -> LocalReceiptExecutor.matches(orders, owner, target, expected));
     }
 
+    /** Web 端先校验明细资格，远端只凭票据和已确认的快照发表，响应丢失后仅允许查证。 */
+    public static McpActionExecutor review(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, Client client) {
+        return new McpActionExecutor(Operation.REVIEW, Operation.REVIEW_LOOKUP, client,
+                (owner, target, expected) -> LocalReviewExecutor.matches(orders, owner, target, expected));
+    }
+
     private McpActionExecutor(Operation write, Operation lookup, Client client, Precheck check) {
         this.write = write;
         this.lookup = lookup;
