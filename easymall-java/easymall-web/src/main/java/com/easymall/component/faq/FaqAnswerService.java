@@ -29,6 +29,22 @@ public class FaqAnswerService {
             依据充分时 status 为 OK，citations 为覆盖全部问题的一个至三个本轮 sourceId。依据不足时 status 为 UNCERTAIN，citations 为空数组。
             """;
 
+    /**
+     * 兼容后台保存过的旧版输出示例。旧示例要求逐字抄写 answer，模型可能只复制其中一句，
+     * 即使选对了来源也会因缺少限制条件而被拒绝。只在模板自身声明旧字段时追加当前输出协议。
+     * 判断必须在填入知识和用户原话前完成，避免用户输入影响协议选择。保留原始版本和审核记录，
+     * 最终答案仍由 verify 二次回源拼装；模型若仍返回正文，继续逐字校验，不能放宽为部分匹配。
+     */
+    public static String selectionTemplate(String template) {
+        if (!template.contains("\"answer\"")) return template;
+        return template + """
+
+                本次调用只选择证据，以上示例中的 answer 字段已经停用。最终只输出以下两种 JSON 格式之一。
+                依据充分时输出 {"status":"OK","citations":["F1"]}，按实际资料替换为一至三个来源编号。
+                依据不足时输出 {"status":"UNCERTAIN","citations":[]}。正文由服务器读取，禁止输出 answer 字段。
+                """;
+    }
+
     // 目前没有连接人工客服或工单系统。这里只提供可复制的草稿，故意不填入手机号、地址或订单号。
     private static final String DRAFT = "\n\n咨询草稿（仅供复制，尚未提交，当前未接入人工客服）\n\n"
             + "商品或型号____，购买时间____，想确认的规则及具体情况____。请协助核实适用条件。";
@@ -38,6 +54,11 @@ public class FaqAnswerService {
 
     public FaqAnswerService(FaqRetrievalService retrieval) {
         this.retrieval = retrieval;
+    }
+
+    /** 只决定是否优先走知识咨询分支。不能把“匹配问法”当成已获准引用，后续仍要检查正文、冲突和版本。 */
+    public boolean hasPublishedQuestion(String question) {
+        return !retrieval.exactIds(question).isEmpty();
     }
 
     /**

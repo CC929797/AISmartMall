@@ -33,4 +33,7 @@ public interface RagQuestionMapper<T,P> extends BaseMapper<T,P> {
 	 */
 	List<PublishedFaqDTO> selectPublishedByIds(@Param("ids") List<Integer> ids);
 
+	/** 精确问法只定位已发布的知识编号。连同同题、同标题的记录一起回查，避免遗漏冲突条款。 */
+	List<Integer> selectPublishedQuestionIds(@Param("question") String question);
+
 }

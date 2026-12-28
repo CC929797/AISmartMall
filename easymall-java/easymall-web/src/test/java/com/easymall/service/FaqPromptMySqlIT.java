@@ -110,6 +110,8 @@ class FaqPromptMySqlIT {
             faq.setQuestion("退货期限");
             faq.setAnswer("七天");
             faq.setTitle("配件退货");
+            // 精确问法分散在不同知识的数组里。必须核对 ID，不能只验证有结果，避免跨行误命中。
+            faq.setSimilarQuestion("[\"配件过期怎么办？\",\"配件可以退吗\"]");
             faq.setApplicableConditions("未拆封");
             faq.setEffectiveTo(new Date(System.currentTimeMillis() + 86400000));
             mapper.insert(faq);
@@ -127,11 +129,18 @@ class FaqPromptMySqlIT {
             // 第二条知识没有标题和条件。按与插入顺序相反的顺序召回，并重复第一个片段。
             var other = new RagQuestion();
             other.setQuestion("如何申请退货");
+            other.setSimilarQuestion("[\"从哪里提交申请\"]");
             other.setAnswer("在订单详情申请");
             mapper.insert(other);
             db.update("INSERT INTO search_sync_state(task_type,biz_key,requested_version,published_version,updated_at) VALUES('FAQ_VECTOR',?,1,1,NOW())",
                     other.getQuestionId().toString());
             assertThat(mapper.selectPublishedByIds(List.of())).isEmpty();
+            // 模拟用户省略问号、插入空格以及只发半句话。整句可补召回，普通子串不能抢占意图。
+            assertThat(mapper.selectPublishedQuestionIds("配件过期怎么办")).containsExactly(faq.getQuestionId());
+            assertThat(mapper.selectPublishedQuestionIds("从哪里提交申请")).containsExactly(other.getQuestionId());
+            assertThat(mapper.selectPublishedQuestionIds("过期")).isEmpty();
+            assertThat(service.prepare("配件 过期怎么办?", List.of()).sources())
+                    .extracting(s -> s.questionId()).containsExactly(faq.getQuestionId());
             var first = new Document("仅用于定位", Map.of("dataType", "faq", "questionId", other.getQuestionId(), "syncVersion", 1));
             var batch = service.prepare(List.of(first, v1.getFirst(), first)).sources();
             assertThat(batch).hasSize(2);
@@ -145,7 +154,24 @@ class FaqPromptMySqlIT {
             assertThat(saved.sources()).hasSize(1);
             String response="{\"answer\":\"七天\",\"status\":\"OK\",\"citations\":[\"F1\"]}";
             assertThat(service.verify(saved,response,original)).isNotNull();
+            // B04 补充场景：向量一条也没返回，第二条只有标题相同，没有登记这条别名。
+            // 若只查命中的 ID，就会在三天和七天共存时错误放行。即便在模型推理期间新增，也要拒发旧结果。
+            var beforeConflict = service.prepare("配件可以退吗", List.of());
+            var conflicting = new RagQuestion();
+            conflicting.setTitle(faq.getTitle());
+            conflicting.setQuestion("配件签收后几天内可退货");
+            conflicting.setApplicableConditions(faq.getApplicableConditions());
+            conflicting.setAnswer("三天");
+            mapper.insert(conflicting);
+            db.update("INSERT INTO search_sync_state(task_type,biz_key,requested_version,published_version,updated_at) VALUES('FAQ_VECTOR',?,1,1,NOW())",
+                    conflicting.getQuestionId().toString());
+            assertThat(service.verify(beforeConflict, response, original)).isNull();
+            assertThat(service.prepare("配件可以退吗", List.of()).clarification()).isEqualTo(FaqAnswerService.CONFLICT);
+            db.update("UPDATE rag_question SET enabled=0 WHERE question_id=?", conflicting.getQuestionId());
+            assertThat(service.prepare("配件可以退吗", List.of()).sources()).hasSize(1);
             db.update("UPDATE search_sync_state SET requested_version=2 WHERE task_type='FAQ_VECTOR' AND biz_key=?",id);
+            // 管理员编辑后，即使相似问法没变也不能借精确匹配读出尚未发布的条款。
+            assertThat(service.hasPublishedQuestion("配件可以退吗")).isFalse();
             assertThat(service.verify(saved,response,original)).isNull();
             db.update("UPDATE rag_question SET answer='三天' WHERE question_id=?",id);
             db.update("UPDATE search_sync_state SET published_version=2 WHERE task_type='FAQ_VECTOR' AND biz_key=?",id);

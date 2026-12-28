@@ -33,6 +33,8 @@
 			<arg column="applicable_conditions" javaType="string"/>
 			<arg column="update_time" javaType="java.time.LocalDateTime"/>
 			<arg column="published_version" javaType="_long"/>
+			<!-- 原始相似问法仅在服务端参与匹配，不作为可引用的政策正文。 -->
+			<arg column="similar_question" javaType="string"/>
 		</constructor>
 	</resultMap>
 
@@ -293,11 +295,41 @@
 		select <include refid="base_column_list" /> from rag_question r where question_id=#{questionId}
 	</select>
 
+	<!-- 精确定位、向量回源和生成后的再次核对必须使用同一有效期和发布规则。 -->
+	<sql id="publishedConditions">
+		q.enabled = 1 AND q.update_time IS NOT NULL AND q.update_time &lt;= NOW()
+		AND (q.effective_from IS NULL OR q.effective_from &lt;= NOW())
+		AND (q.effective_to IS NULL OR q.effective_to &gt; NOW())
+		AND s.requested_version = s.published_version AND s.published_version &gt; 0
+	</sql>
+
+	<!-- 只比较整句，保留内部标点、型号和否定词。别名逐项展开，不能把 JSON 子串误当作完整问法。
+	     主问题和别名都能补回向量近邻之外的记录。查询不传输全库正文，也不直接给出回答。 -->
+	<select id="selectPublishedQuestionIds" resultType="int" useCache="false" flushCache="true">
+		WITH live AS (
+			SELECT q.question_id, q.title, q.question, q.similar_question
+			FROM rag_question q JOIN search_sync_state s
+			  ON s.task_type='FAQ_VECTOR' AND s.biz_key=CAST(q.question_id AS CHAR)
+			WHERE <include refid="publishedConditions"/>
+		), matched AS (
+			<!-- 将别名直接绑定到所属行，避免相关子查询在合并公共表表达式时错误复用另一行的结果。
+			     左连接保留无别名的标准问题，去重后才能安全地按标题补回其他冲突条款。 -->
+			SELECT DISTINCT l.question_id, l.title, l.question FROM live l
+			LEFT JOIN JSON_TABLE(IF(JSON_VALID(l.similar_question), l.similar_question, '[]'),
+			  '$[*]' COLUMNS (phrase VARCHAR(1000) PATH '$' NULL ON ERROR)) a ON TRUE
+			WHERE LOWER(REGEXP_REPLACE(REGEXP_REPLACE(l.question, '[[:space:]　]+', ''), '[?？!！。．.]+$', '')) = #{question}
+			   OR LOWER(REGEXP_REPLACE(REGEXP_REPLACE(a.phrase, '[[:space:]　]+', ''), '[?？!！。．.]+$', '')) = #{question}
+		)
+		SELECT DISTINCT l.question_id FROM live l JOIN matched m
+		  ON l.question=m.question OR (NULLIF(m.title,'') IS NOT NULL AND l.title=m.title)
+		ORDER BY l.question_id
+	</select>
+
 	<!-- 生成回答前后都会回查，避免同一 SqlSession 复用上次的结果，遗漏刚发生的停用或过期。 -->
 	<select id="selectPublishedByIds" resultMap="publishedFaq" useCache="false" flushCache="true">
 		SELECT q.question_id, COALESCE(NULLIF(q.title, ''), q.question) AS title,
 		       q.question, q.answer, COALESCE(q.applicable_conditions, '') AS applicable_conditions,
-		       q.update_time, s.published_version
+		       q.update_time, s.published_version, q.similar_question
 		FROM rag_question q
 		JOIN search_sync_state s ON s.task_type = 'FAQ_VECTOR'
 		    AND s.biz_key = CAST(q.question_id AS CHAR)
@@ -310,12 +342,7 @@
 			<!-- 空集合不能生成 IN ()，也不能省略范围条件后查出所有政策。 -->
 			<otherwise>1 = 0</otherwise>
 		</choose>
-		<!-- 以数据库时间为准，包含生效时刻，不包含结束时刻。未填写的时间边界不设限。 -->
-		AND q.enabled = 1 AND q.update_time IS NOT NULL AND q.update_time &lt;= NOW()
-		AND (q.effective_from IS NULL OR q.effective_from &lt;= NOW())
-		AND (q.effective_to IS NULL OR q.effective_to &gt; NOW())
-		<!-- 编辑已提交但索引尚未追上时，不能把新正文对应到旧的向量片段。 -->
-		AND s.requested_version = s.published_version AND s.published_version &gt; 0
+		AND <include refid="publishedConditions"/>
 	</select>
 
 </mapper>

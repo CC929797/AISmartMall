@@ -107,6 +107,40 @@ class ChatResponseBoundaryTest {
     private final ShoppingSearchProperties shoppingSearch = new ShoppingSearchProperties();
     private final AiStageRunner stages = new AiStageRunner(conversations, limits);
 
+    /** 旧模板可回退，渲染时只追加一次输出约束。新版模板及占位符不应被改写。 */
+    @Test
+    void receiptPolicyUsesCitationOnlyProtocolEvenWithLegacyExample() {
+        String legacy = "{{sources}} {{question}} {\"status\":\"OK\",\"answer\":\"完整复制正文\",\"citations\":[\"F1\"]}";
+        String adapted = FaqAnswerService.selectionTemplate(legacy);
+        assertThat(adapted).startsWith(legacy).contains("{\"status\":\"OK\",\"citations\":[\"F1\"]}")
+                .contains("{\"status\":\"UNCERTAIN\",\"citations\":[]}").endsWith("禁止输出 answer 字段。\n");
+        assertThat(FaqAnswerService.selectionTemplate(PromptTypeEnum.FAQ.getPrompt())).isEqualTo(PromptTypeEnum.FAQ.getPrompt());
+    }
+
+    /** 模拟向量只返回其他内容。运营已经登记的咨询问法应直达 FAQ，不能被误判为操作指引。 */
+    @Test
+    @SuppressWarnings("unchecked")
+    void exactAliasWinsOverUnrelatedVectorAndDoesNotExposeOtherAliases() {
+        var mapper = (RagQuestionMapper<RagQuestion, RagQuestionQuery>) mock(RagQuestionMapper.class);
+        var policy = new PublishedFaqDTO(88, "包裹异常", "签收异常怎么处理", "请先核对签收记录。",
+                "", LocalDateTime.now(), 1, "[\"物流显示送达但是没拿到货怎么办\",\"未签收的包裹怎么办\"]");
+        var unrelated = new PublishedFaqDTO(91, "订单的收货条件", "如何确认收货", "点击订单。",
+                "", LocalDateTime.now(), 1);
+        String phrase = "物流显示送达但是没拿到货怎么办";
+        when(mapper.selectPublishedQuestionIds(phrase)).thenReturn(List.of(88));
+        when(mapper.selectPublishedByIds(List.of(88, 91))).thenReturn(List.of(unrelated, policy));
+        when(rag.visibleDocuments(any(), eq(RagDataTypeEnum.FAQ))).thenReturn(List.of(
+                new Document("无关文档", Map.of("questionId", "91", "dataType", "faq", "syncVersion", 1))));
+        ReflectionTestUtils.setField(component, "faqAnswerService", new FaqAnswerService(new FaqRetrievalService(mapper)));
+        message.setUserMessage(phrase + "？");
+        // 只需要一次正文审核；如果提前调用意图模型，就会把审核结果误当意图，测试必须失败。
+        when(call.content()).thenReturn("{\"status\":\"OK\",\"citations\":[\"F1\"]}");
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("faq");
+        assertThat(answer.text()).contains("\"questionId\":88", policy.answer()).doesNotContain("未签收的包裹", "\"match\"");
+        verify(call).content();
+    }
+
     @BeforeEach
     void setUp() {
         when(conversations.isExecutionActive(message)).thenReturn(true);

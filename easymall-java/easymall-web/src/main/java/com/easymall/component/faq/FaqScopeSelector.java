@@ -2,6 +2,7 @@ package com.easymall.component.faq;
 
 import java.text.Normalizer;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -59,19 +60,28 @@ final class FaqScopeSelector {
             scoped = scoped.stream().filter(s -> !Collections.disjoint(models, models(metadata(s)))).toList();
         }
 
+        // 只在型号硬约束之后识别管理员维护的问法。标准问题和相似问法均属于强证据，
+        // 同题或同标题的其他条款也必须留下，防止只看一条精确命中而漏掉冲突的期限。
+        var exact = scoped.stream().filter(s -> s.match() != FaqSource.Match.SEMANTIC).toList();
+        var titles = exact.stream().map(s -> normalize(s.title())).filter(t -> !t.isBlank()).collect(Collectors.toSet());
+        var questions = exact.stream().map(s -> normalize(s.question())).collect(Collectors.toSet());
+        java.util.function.Predicate<FaqSource> related = s -> titles.contains(normalize(s.title()))
+                || questions.contains(normalize(s.question()));
+
         // 同一款商品可能同时有保修、配送等政策。仅在找到对应主题时收窄，
         // 没识别出同义问法时仍允许语义检索结果参与核验。
         if (!topics.isEmpty()) {
             var matching = scoped.stream()
-                    .filter(s -> !Collections.disjoint(topics, FaqCitationValidator.topics(metadata(s)))).toList();
+                    .filter(related.or(s -> !Collections.disjoint(topics, FaqCitationValidator.topics(metadata(s))))).toList();
             if (!matching.isEmpty()) scoped = matching;
         }
 
         // 型号已定位主体时，不再按问句相似程度二次择优。否则标准问题可能挤掉同款商品的冲突条款。
         if (models.isEmpty()) {
-            // 过滤出与问题有明显交集的候选
-            var matching = scoped.stream().filter(s -> SEPARATOR.splitAsStream(metadata(s))
-                    .anyMatch(term -> term.length() >= 2 && query.contains(term))).toList();
+            // 「订单」「收货」等通用动作只说明业务类别，不能独自把其他条款排除。
+            // 例如“收货卡过期”不应因为另一标题分割出“收货”而只留下部分退款规则。
+            var matching = scoped.stream().filter(related.or(s -> SEPARATOR.splitAsStream(metadata(s))
+                    .anyMatch(term -> term.length() >= 2 && !GENERIC.contains(term) && query.contains(term)))).toList();
             if (!matching.isEmpty()) {
                 scoped = matching;
             }
@@ -89,12 +99,16 @@ final class FaqScopeSelector {
         }
 
         // 只用明确的适用条件排除相反状态。正文经常同时介绍拆封前后两种情况，不能据此排除整条知识。
+        // 筛选完再稳定排序，精确问法排在提示词截断之前，同一等级仍按原来的片段相关度排列。
         PackageState state = packageState(query);
         return scoped.stream().filter(s -> {
             var required = packageState(normalize(s.applicableConditions()));
             return state == PackageState.UNKNOWN || required == PackageState.UNKNOWN || state == required;
-        }).toList();
+        }).sorted(Comparator.comparing(FaqSource::match)).toList();
     }
+
+    /** 只影响弱分词筛选。整句精确匹配、型号、显式适用范围以及拆封状态仍独立生效。 */
+    private static final Set<String> GENERIC = Set.of("商品", "产品", "订单", "商城", "收货", "确认收货", "物流");
 
     /** 取出“仅限某类用户，……”中的首个限定对象，保留原始字段供最终卡片展示。 */
     private static String onlyFor(FaqSource source) {

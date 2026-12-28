@@ -102,6 +102,9 @@ public class ChatComponent {
     private static final Pattern REFUND_PROGRESS = Pattern.compile(
             "退款(?:的)?(?:进度|状态|到哪|到账了吗|到账了没|成功了吗|怎么还没到|还没到)"
             + "|(?:我的|这笔|这单|查一下|查查).{0,8}退款.{0,10}(?:到账|到帐|退回|处理完)");
+    // 个人订单进度需要实时数据。精确问法入口和意图兜底共用此判断，避免把本人查询交给静态知识库。
+    private static final Pattern PERSONAL_ORDER = Pattern.compile(
+            "我的订单|这笔订单|我的快递|我的物流|订单号|快递到哪|发货了吗|发货了没");
     // 覆盖编号标签、单笔指代、紧随“订单”的短编号，以及单独粘贴的长数字或字母数字混合编号。
     // 普通的“最近15天的订单”没有这些特征，仍按当前登录用户查询列表。
     private static final Pattern SINGLE_ORDER_HINT = Pattern.compile(
@@ -457,6 +460,31 @@ public class ChatComponent {
      */
     private Mono<Answer> answerByIntent(AgentMessage message, Execution execution, Consumer<String> sendChunk,
                                         List<Message> history, ShoppingFollowUp followUp) {
+        // 入口已经先处理明确的退款、收货命令。导购追问继续使用原有上下文，不拿补全后的文字匹配 FAQ。
+        // 只对完整问句做只读定位，避免模型看到“物流”就把“显示送达却没拿到货怎么办”直接送到查物流页面。
+        // 该查询放在受超时和取消保护的阻塞阶段，命中时仍走完整的证据校验，不执行任何订单写操作。
+        String text = message.getUserMessage().replaceAll("(?U)\\s+", "");
+        // 判断是否为个人订单、退款进度或退货指令
+        boolean personal = PERSONAL_ORDER.matcher(text).find() || REFUND_PROGRESS.matcher(text).find()
+                || RETURN_ACTION.matcher(text).find();
+        // 如果不是个人订单、退款进度或退货指令，并且上轮对话历史未被使用，并且有 FAQ 答案服务
+        if (!personal && !followUp.usesHistory() && faqAnswerService != null) {
+            return stages.blocking(message, execution, Phase.QUERY,
+                            // 判断问题是否已发布
+                            () -> faqAnswerService.hasPublishedQuestion(message.getUserMessage()))
+                    // 如果问题已发布，则返回 FAQ 答案
+                    .flatMap(hit -> hit ? answerFaq(message, execution)
+                            : classifyAndAnswer(message, execution, sendChunk, history, followUp));
+        }
+        // 否则，直接进入分类和回答
+        return classifyAndAnswer(message, execution, sendChunk, history, followUp);
+    }
+
+    /**
+     * 未命中运营维护的问法时，由模型区分个人订单、知识咨询和商品检索，保留原有的操作权限边界。
+     */
+    private Mono<Answer> classifyAndAnswer(AgentMessage message, Execution execution, Consumer<String> sendChunk,
+                                          List<Message> history, ShoppingFollowUp followUp) {
         // 短规格、换预算和回复商品名称均由已校验的上一轮上下文确定归属。
         // 只重试尚未得到结果的只读识别请求。后面的业务分流在重试范围外，订单指引等不会执行两遍。
         return stages.modelRead(message, execution, Phase.INTENT, () -> analyzeIntent(message, history, followUp))
@@ -574,6 +602,7 @@ public class ChatComponent {
         String prompt = PromptTemplateRenderer.render(PromptTypeEnum.USER_INTENT,
                 getPromptTemplate(PromptTypeEnum.USER_INTENT), Map.of("question",followUp.question()))
                 + "\n商城政策、退换期限、保修、发票等静态知识选择 FAQ，普通闲聊选择 CHAT。本人订单查询和操作仍按原业务分类。"
+                + "\n咨询办理条件、操作后果、未收到货或物流异常的处理办法选 FAQ。只有查看本人包裹轨迹、进度才选 QUERY_LOGISTICS。"
                 // 只从本轮提取主订单号。模型既不能继承历史目标代替选择，也没有确认权。
                 + "\n明确要求取消待付款订单时选 CANCEL_ORDER，orderId 只能原样复制本轮完整主订单号，没有则省略。"
                 + "不要猜测上轮订单号。询问取消规则选 FAQ，取消预算或尺码限制属于商品导购。"
@@ -1103,7 +1132,7 @@ public class ChatComponent {
             return Mono.just(orderGuidance(Intent.REFUND, result.target()));
         }
         // 如果问题包含订单相关关键词，则指引到订单页面
-        if (question.matches("(?s).*(?:我的订单|这笔订单|我的快递|我的物流|订单号|快递到哪|发货了吗|发货了没).*")) {
+        if (PERSONAL_ORDER.matcher(text).find()) {
             return Mono.just(Answer.chat("请到「我的订单」查看这笔订单的最新状态或物流详情。"));
         }
         // 如果问题包含 FAQ 相关关键词，则指引到 FAQ 页面
@@ -1153,7 +1182,9 @@ public class ChatComponent {
                         // 获取当前的 FAQ 模板
                         var template = promptVersionService.current(PromptTypeEnum.FAQ);
                         // 将问题和知识填入提示词，构建FAQ提示词
-                        String prompt = PromptTemplateRenderer.render(PromptTypeEnum.FAQ,template.content(),
+                        // 兼容历史模板中的三字段示例，避免把逐字复制整篇政策的工作交给模型。
+                        String prompt = PromptTemplateRenderer.render(PromptTypeEnum.FAQ,
+                                FaqAnswerService.selectionTemplate(template.content()),
                                 Map.of("sources",JsonUtils.convertObj2Json(evidence.sources()),"question",question));
                         // 已发布的旧版模板可能仍要求模型抄写正文。所有模板共用同一套证据选择规则，
                         // 不改动数据库里的版本、正文或摘要。即使模型仍返回 answer，也必须经过逐字校验。
