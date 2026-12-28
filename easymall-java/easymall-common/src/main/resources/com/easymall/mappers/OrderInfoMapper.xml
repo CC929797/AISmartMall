@@ -587,6 +587,26 @@
         <foreach item="item" collection="orderIdList" separator=",">#{item}</foreach>)
 	</update>
 
+	<!-- 先限制主订单数量，避免 LIMIT 截断同一订单的 SKU。部分退款主单必须确实发货，
+	     只展示正常明细，任一行仍在退款就暂不允许整单收货。执行阶段先锁主单，再重读此查询。 -->
+	<select id="receiptLines" resultType="com.easymall.action.ActionSnapshot$Item" flushCache="true">
+		SELECT p.order_id, i.order_item_id, i.product_name, i.property_info, i.buy_count, i.item_amount,
+		       SHA2(JSON_ARRAY(p.order_status, i.product_id, i.property_value_id_hash), 256) AS receipt_line_hash
+		FROM (
+		    SELECT o.order_id, o.order_time, o.order_status FROM order_info o
+		    WHERE o.user_id=#{owner} AND BINARY o.user_id=#{owner}
+		      <!-- 与订单页和 confirmOrder 保持一致。已发货主单以状态 2 为准，
+		           状态 7 只说明部分退款，需要由物流确认剩余商品已经发出。 -->
+		      AND (o.order_status=2 OR (o.order_status=7 AND EXISTS (
+		          SELECT 1 FROM order_logistics_info l WHERE l.order_id=o.order_id AND l.logistics_status IN (1, 2))))
+		      <if test="orderId != null">AND o.order_id=#{orderId} AND BINARY o.order_id=#{orderId}</if>
+		      AND EXISTS (SELECT 1 FROM order_item n WHERE n.order_id=o.order_id AND n.order_item_status=1)
+		      AND NOT EXISTS (SELECT 1 FROM order_item r WHERE r.order_id=o.order_id AND r.order_item_status=2)
+		    ORDER BY o.order_time DESC, o.order_id LIMIT 20
+		) p JOIN order_item i ON i.order_id=p.order_id AND i.order_item_status=1
+		ORDER BY p.order_time DESC, p.order_id, i.order_item_id
+	</select>
+
 	<select id="selectOrderForUpdate" resultMap="base_result_map">
 		SELECT <include refid="base_column_list"/> FROM order_info o
 		WHERE o.order_id=#{orderId} FOR UPDATE

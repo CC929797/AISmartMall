@@ -49,6 +49,7 @@ public final class McpActionHandler {
      */
     public McpActionCall.Reply handle(McpActionCall call, McpActionCall.Grant grant) {
         var action = verified(call, grant);
+        // 根据动作类型获取本地动作执行器(Local....)执行器
         var executor = executors.get(action.actionType());
         AiActionStatus status;
         // 已经完成的动作直接返回原状态

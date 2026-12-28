@@ -41,6 +41,15 @@
                         AND t.actor_type='USER' AND t.tool_name=#{tool}
                         AND t.from_status='PENDING_CONFIRMATION' AND t.to_status='EXECUTING')
     </select>
+    <!-- 绑定成功是本次动作真正完成收货的凭据。订单页或自动收货即便同样改为已完成，也没有此绑定。 -->
+    <update id="bindReceipt">
+        UPDATE ai_action_request SET business_result_id=target_id
+        WHERE action_id=#{a.actionId} AND owner_id=#{a.ownerId} AND action_type='CONFIRM_RECEIPT'
+          AND target_id=#{a.targetId} AND business_request_id=#{a.businessRequestId}
+          AND parameters_hash=#{a.parametersHash} AND BINARY parameters_snapshot=#{a.parametersSnapshot}
+          AND snapshot_version=#{a.snapshotVersion} AND confirmed_at &lt; expires_at
+          AND status='EXECUTING' AND business_result_id IS NULL
+    </update>
     <select id="expired" resultType="boolean" flushCache="true">
         SELECT expires_at &lt;= UTC_TIMESTAMP(6) FROM ai_action_request WHERE action_id=#{id}
     </select>

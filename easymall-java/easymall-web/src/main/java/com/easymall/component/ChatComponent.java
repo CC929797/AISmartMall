@@ -143,6 +143,9 @@ public class ChatComponent {
     /** 只有启用明细退款时才注入。模型和聊天文本都不能调用资金执行接口。 */
     @Autowired(required = false)
     private com.easymall.service.OrderRefundService orderRefundService;
+    /** 只在收货开关开启时接入提案，模型返回 CONFIRM_RECEIPT 仍只能提供普通操作指引。 */
+    @Autowired(required = false)
+    private OrderReceiptService orderReceiptService;
     @Resource
     private PromptVersionService promptVersionService;
     @Resource
@@ -174,6 +177,31 @@ public class ChatComponent {
                 try {
                     var card = orderRefundService.prepare(message, refund.target());
                     return Answer.card(UserIntentEnum.REFUND_PROPOSAL, List.of(card), List.of());
+                } catch (com.easymall.exception.BusinessException rejected) {
+                    return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
+                }
+            });
+        }
+        // 收货只识别本轮整句命令。即便用户直接输入“确认收货”，也只能查看候选或创建待确认卡，
+        // 不能提交历史卡片。读取订单之前必须核验本轮任务身份，避免从提示词获取用户信息。
+        if (OrderReceiptService.declined(message.getUserMessage())) {
+            return Mono.just(Answer.chat("好的，本次不会为你确认收货。"));
+        }
+        // 解析收货请求
+        var receipt = OrderReceiptService.parse(message.getUserMessage());
+        // 只有明确的办理请求且功能已启用才查询本人订单。此处最多创建待确认卡，
+        // 实际收货仍须用户点击确认。政策、教程和进度问题继续走下面的问答分流。
+        if (orderReceiptService != null && receipt != null) {
+            // 开始执行，核验任务身份
+            // 并设置时间限制为10秒，若超出10秒则为超时
+            return stages.blocking(message, execution, Phase.QUERY, () -> {
+                // 核验任务身份
+                execution.requireCaller(message.getUserId(), message.getMessageId());
+                try {
+                    // 开始执行获取待收货订单
+                    var card = orderReceiptService.prepare(message, receipt);
+                    // 返回待确认卡
+                    return Answer.card(UserIntentEnum.RECEIPT_PROPOSAL, List.of(card), List.of());
                 } catch (com.easymall.exception.BusinessException rejected) {
                     return guidance("ACTION_UNAVAILABLE", rejected.getMessage());
                 }

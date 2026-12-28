@@ -3,6 +3,8 @@ package com.easymall.mcp;
 import com.easymall.action.ActionExecutor;
 import com.easymall.action.LocalCancellationExecutor;
 import com.easymall.action.LocalRefundExecutor;
+import com.easymall.action.LocalReceiptExecutor;
+import org.springframework.transaction.PlatformTransactionManager;
 import com.easymall.mappers.RefundRequestMapper;
 import com.easymall.refund.RefundService;
 import com.easymall.action.McpActionHandler;
@@ -48,6 +50,15 @@ public class McpTransportConfiguration {
     @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
     LocalRefundExecutor refundHandler(RefundRequestMapper requests, RefundService service) {
         return new LocalRefundExecutor(requests, service);
+    }
+
+    /** 同时满足动作总开关、收货开关和远程模式才暴露两个收货工具。绑定和订单更新共用事务管理器。 */
+    @Bean
+    @ConditionalOnProperty(prefix = "ai.action", name = {"enabled", "confirm-receipt-enabled"}, havingValue = "true")
+    @ConditionalOnProperty(name = "ai.action.executor", havingValue = "mcp")
+    LocalReceiptExecutor receiptHandler(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, AiActionMapper actions,
+                                        OrderInfoService service, PlatformTransactionManager manager) {
+        return new LocalReceiptExecutor(orders, actions, service, manager);
     }
 
     /** MCP 进程中的执行器只调用本进程业务服务。没有业务开关时，工具集合为空。 */

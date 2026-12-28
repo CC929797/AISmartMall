@@ -22,9 +22,12 @@ public record McpActionCall(Operation operation, String actionId) {
         CANCEL("cancelConfirmedPaymentGroup", "order:cancel", AiActionType.CANCEL_ORDER, false),
         LOOKUP("lookupPaymentGroupCancellation", "order:cancel:lookup", AiActionType.CANCEL_ORDER, true),
         REFUND("refundConfirmedOrderItem", "order:refund", AiActionType.REFUND, false),
-        REFUND_LOOKUP("lookupOrderItemRefund", "order:refund:lookup", AiActionType.REFUND, true);
+        REFUND_LOOKUP("lookupOrderItemRefund", "order:refund:lookup", AiActionType.REFUND, true),
+        // 收货只绑定已确认的主单。查证使用独立权限，不接受退款或关单票据。
+        RECEIPT("confirmOrderReceipt", "order:receipt", AiActionType.CONFIRM_RECEIPT, false),
+        RECEIPT_LOOKUP("lookupOrderReceipt", "order:receipt:lookup", AiActionType.CONFIRM_RECEIPT, true);
 
-        // 类型决定允许读取的动作和业务服务，用途决定是否有写权限。四种票据都不能交叉使用。
+        // 类型决定允许读取的动作和业务服务，用途决定是否有写权限。不同票据不能交叉使用。
         private final AiActionType type;
         private final boolean lookup;
 
@@ -36,6 +39,7 @@ public record McpActionCall(Operation operation, String actionId) {
             return switch (this) {
                 case CANCEL, LOOKUP -> CANCEL;
                 case REFUND, REFUND_LOOKUP -> REFUND;
+                case RECEIPT, RECEIPT_LOOKUP -> RECEIPT;
             };
         }
 
@@ -73,7 +77,7 @@ public record McpActionCall(Operation operation, String actionId) {
         throw new IllegalArgumentException("不支持的动作请求");
     }
 
-    /** target 在关单时是支付组，在退款时是明细编号。Redis 沿用旧字段名 payment，兼容切换期间的短期关单票。 */
+    /** target 在关单时是支付组，退款时是明细号，收货时是主单号。Redis 沿用旧字段名 payment。 */
     public record Grant(String owner, @com.fasterxml.jackson.annotation.JsonProperty("payment") String target, String businessRequestId, String hash) {
         public Grant {
             if (owner == null || owner.isBlank() || target == null || target.isBlank()

@@ -111,6 +111,8 @@ public class AiHistoryContext {
                 case CANCEL_PROPOSAL -> "曾展示取消订单卡片，是否执行请查看卡片实时结果。";
                 // 不能将订单明细、动作编号交给模型重复使用，聊天历史也不能证明已经退款。
                 case REFUND_PROPOSAL -> "曾展示明细退款卡片，实际退款结果请查看当前卡片状态。";
+                // 收货结果可能在消息结束之后改变，不能从候选或旧卡推断订单已经完成。
+                case RECEIPT_PROPOSAL -> "曾展示收货卡片，是否已确认收货请查看卡片实时状态。";
                 default -> round.answer();
             };
             if (round.question() == null || round.question().isBlank() || reply == null || reply.isBlank()) {
@@ -205,6 +207,8 @@ public class AiHistoryContext {
                 type = UserIntentEnum.CANCEL_PROPOSAL;
             } else if (UserIntentEnum.REFUND_PROPOSAL.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.REFUND_PROPOSAL;
+            } else if (UserIntentEnum.RECEIPT_PROPOSAL.getKey().equals(message.getBizType())) {
+                type = UserIntentEnum.RECEIPT_PROPOSAL;
             } else if (UserIntentEnum.QUERY_ORDER.getKey().equals(message.getBizType())) {
                 type = UserIntentEnum.QUERY_ORDER;
             }

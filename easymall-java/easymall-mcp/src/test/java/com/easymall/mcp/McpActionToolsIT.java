@@ -14,7 +14,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import io.modelcontextprotocol.server.McpSyncServer;
 import io.modelcontextprotocol.server.transport.WebFluxStreamableServerTransportProvider;
 import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import com.easymall.mappers.RefundRequestMapper;
 import com.easymall.refund.*;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
@@ -61,9 +61,11 @@ class McpActionToolsIT {
     private final RefundService refunds = mock(RefundService.class);
     private final RefundRequestMapper requests = mock(RefundRequestMapper.class);
 
-    /** 分别验证仅开关单、关单和退款同时开放两种配置，丢包后必须回到对应的只读工具。 */
-    @ParameterizedTest @ValueSource(booleans = {false, true})
-    void committedActionIsLookedUpAfterServerRestart(boolean refund, @TempDir Path dir) throws Exception {
+    /** 从仅开放关单逐项增加退款和收货，验证丢失回执后只能使用对应动作的查证票。 */
+    @ParameterizedTest @EnumSource(value = AiActionType.class, names = {"CANCEL_ORDER", "REFUND", "CONFIRM_RECEIPT"})
+    void committedActionIsLookedUpAfterServerRestart(AiActionType type, @TempDir Path dir) throws Exception {
+        boolean refund = type == AiActionType.REFUND;
+        boolean receipt = type == AiActionType.CONFIRM_RECEIPT;
         var address = new RedisStandaloneConfiguration("127.0.0.1", 16379);
         address.setDatabase(13);
         var factory = new LettuceConnectionFactory(address);
@@ -78,7 +80,8 @@ class McpActionToolsIT {
                 db.execute("ALTER TABLE probe_" + table + " RENAME TO " + table);
             }
             String chat = UUID.randomUUID().toString();
-            db.update("INSERT INTO agent_message(message_id,user_id,conversation_id,send_time,user_message) VALUES(1,'virtualA',?,NOW(),?)", chat, refund ? "我要退款" : "取消");
+            db.update("INSERT INTO agent_message(message_id,user_id,conversation_id,send_time,user_message) VALUES(1,'virtualA',?,NOW(),?)",
+                    chat, receipt ? "确认收货" : refund ? "我要退款" : "取消");
             var sql = new SqlSessionFactoryBean();
             sql.setDataSource(ds);
             sql.setMapperLocations(new ClassPathResource("com/easymall/mappers/AiActionMapper.xml"),
@@ -106,12 +109,17 @@ class McpActionToolsIT {
                 when(requests.findByRequest(current.ownerId(), current.businessRequestId())).thenReturn(row);
                 return row.view();
             });
+            // 此处替换订单服务，收货绑定仍由执行器在真实临时表的事务中写入，恢复不能再次调用 confirmOrder。
+            var manager = new DataSourceTransactionManager(ds);
+            var lines = List.of(new ActionSnapshot.Item("A1", "A1_1", "测试商品", "规格一", 1, BigDecimal.TEN, "a".repeat(64)));
+            when(orders.receiptLines("virtualA", "A1")).thenReturn(lines);
+            when(orders.selectOrderForUpdate("A1")).thenReturn(order);
             var calls = new ArrayList<McpActionCall.Operation>();
             McpActionExecutor.Client client = (action, call) -> {
                 calls.add(call.operation());
                 try {
                     json.writeValue(dir.resolve("action.json").toFile(), action);
-                    runServer(dir, mapper, new StringRedisTemplate(factory), call.operation());
+                    runServer(dir, mapper, new StringRedisTemplate(factory), call.operation(), manager);
                     var reply = json.readValue(dir.resolve(call.operation() + ".json").toFile(), McpActionCall.Reply.class);
                     assertThat(reply).isEqualTo(new McpActionCall.Reply(action.actionId(), action.businessRequestId(),
                             call.operation(), SUCCEEDED));
@@ -122,11 +130,12 @@ class McpActionToolsIT {
                 // 明确在取得有效响应后注入丢包，让工作流无法保存第一次结果。
                 throw new IllegalStateException("模拟已提交但回执丢失");
             };
-            var executor = refund ? McpActionExecutor.refund(requests, client) : new McpActionExecutor(orders, client);
-            var manager = new DataSourceTransactionManager(ds);
+            var executor = receipt ? McpActionExecutor.receipt(orders, client)
+                    : refund ? McpActionExecutor.refund(requests, client) : new McpActionExecutor(orders, client);
             var actions = new AiActionService(mapper, manager, List.of(executor), Duration.ofMinutes(5));
-            var snapshot = refund ? line.snapshot() : LocalCancellationExecutor.snapshot("virtualA", "P1", List.of(order));
-            var id = actions.create("virtualA", chat, 1, executor.type(), refund ? line.orderItemId() : "P1", snapshot).actionId();
+            var snapshot = receipt ? LocalReceiptExecutor.snapshot(lines)
+                    : refund ? line.snapshot() : LocalCancellationExecutor.snapshot("virtualA", "P1", List.of(order));
+            var id = actions.create("virtualA", chat, 1, executor.type(), receipt ? "A1" : refund ? line.orderItemId() : "P1", snapshot).actionId();
             assertThat(actions.confirm("virtualA", id).status()).isEqualTo(UNKNOWN);
             assertThat(actions.confirm("virtualA", id).status()).isEqualTo(UNKNOWN);
             // 服务端和 Web 工作流均重新创建，只允许通过新会话和查证票取得原结果。
@@ -134,7 +143,11 @@ class McpActionToolsIT {
             var restarted = new AiActionService(mapper, manager, List.of(executor), Duration.ofMinutes(5));
             restarted.recoverDue();
             assertThat(restarted.get("virtualA", id).status()).isEqualTo(SUCCEEDED);
-            if (refund) {
+            if (receipt) {
+                assertThat(calls).containsExactly(McpActionCall.Operation.RECEIPT, McpActionCall.Operation.RECEIPT_LOOKUP);
+                verify(service).confirmOrder("virtualA", "A1");
+                verifyNoInteractions(refunds);
+            } else if (refund) {
                 assertThat(calls).containsExactly(McpActionCall.Operation.REFUND, McpActionCall.Operation.REFUND_LOOKUP);
                 verify(refunds).applyConfirmed(any(), eq(snapshot));
                 verifyNoInteractions(service);
@@ -149,14 +162,17 @@ class McpActionToolsIT {
     }
 
     /** 每次启动独立的 Spring 上下文和 HTTP 监听，关闭后不保留旧 SDK 会话。 */
-    private void runServer(Path dir, AiActionMapper mapper, StringRedisTemplate redis, McpActionCall.Operation op) {
-        boolean refund = op.type() == AiActionType.REFUND;
+    private void runServer(Path dir, AiActionMapper mapper, StringRedisTemplate redis, McpActionCall.Operation op,
+                           DataSourceTransactionManager manager) {
+        boolean receipt = op.type() == AiActionType.CONFIRM_RECEIPT;
+        boolean refund = receipt || op.type() == AiActionType.REFUND;
         new ReactiveWebApplicationContextRunner()
                 .withConfiguration(AutoConfigurations.of(McpServerObjectMapperAutoConfiguration.class,
                         McpServerStreamableHttpWebFluxAutoConfiguration.class, McpServerAutoConfiguration.class))
                 .withUserConfiguration(McpTransportConfiguration.class, McpReadTools.class)
                 .withBean(StringRedisTemplate.class, () -> redis)
                 .withBean(AiActionMapper.class, () -> mapper)
+                .withBean(DataSourceTransactionManager.class, () -> manager)
                 .withBean(OrderInfoMapper.class, () -> orders)
                 .withBean(OrderInfoService.class, () -> service)
                 .withBean(RefundService.class, () -> refunds)
@@ -165,15 +181,16 @@ class McpActionToolsIT {
                 .withPropertyValues("spring.ai.mcp.server.enabled=true", "spring.ai.mcp.server.type=SYNC",
                         "spring.ai.mcp.server.protocol=STREAMABLE", "spring.ai.mcp.server.streamable-http.mcp-endpoint=/mcp",
                         "ai.action.enabled=true", "ai.action.cancel-order-enabled=true", "ai.action.executor=mcp",
-                        "ai.action.refund-enabled=" + refund)
+                        "ai.action.refund-enabled=" + refund, "ai.action.confirm-receipt-enabled=" + receipt)
                 .run(context -> {
                     assertThat(context).hasNotFailed().hasSingleBean(McpActionTools.class);
                     var tools = context.getBean(McpSyncServer.class).listTools();
-                    assertThat(tools).hasSize(refund ? 7 : 5);
+                    var writes = new ArrayList<>(List.of(McpActionCall.Operation.CANCEL.tool()));
+                    if (refund) writes.add(McpActionCall.Operation.REFUND.tool());
+                    if (receipt) writes.add(McpActionCall.Operation.RECEIPT.tool());
+                    assertThat(tools).hasSize(3 + writes.size() * 2);
                     assertThat(tools.stream().filter(tool -> !tool.annotations().readOnlyHint()).map(tool -> tool.name()))
-                            .containsExactlyInAnyOrderElementsOf(refund
-                                    ? List.of(McpActionCall.Operation.CANCEL.tool(), McpActionCall.Operation.REFUND.tool())
-                                    : List.of(McpActionCall.Operation.CANCEL.tool()));
+                            .containsExactlyInAnyOrderElementsOf(writes);
                     var transport = context.getBean(WebFluxStreamableServerTransportProvider.class);
                     var handler = WebHttpHandlerBuilder.webHandler(RouterFunctions.toWebHandler(transport.getRouterFunction()))
                             .filter(new McpServiceAuthenticationFilter(token), context.getBean(McpToolAuthorizationFilter.class))

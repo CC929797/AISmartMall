@@ -18,6 +18,9 @@ public interface AiActionMapper {
      */
     AiActionRequest lock(@Param("owner") String owner, @Param("id") String id);
 
+    /** 仅在确认收货业务事务内写入本动作的主单号。与订单状态及销量一起提交或回滚。 */
+    int bindReceipt(@Param("a") AiActionRequest action);
+
     /** MCP 每次回源检查确认审计。只读查询不跨支付渠道调用持有行锁，写入前仍由各业务事务抢占。 */
     AiActionRequest confirmedAction(@Param("type") com.easymall.action.AiActionType type, @Param("owner") String owner, @Param("id") String id,
                                           @Param("tool") String tool);

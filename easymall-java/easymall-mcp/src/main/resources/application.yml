@@ -5,6 +5,8 @@ ai:
   # 关单与退款独立授权，明细退款仅在指定环境显式开启。
   action:
     refund-enabled: false
+    # 收货按主订单独授权，公共配置默认关闭。
+    confirm-receipt-enabled: false
     enabled: true
     cancel-order-enabled: true
     executor: mcp

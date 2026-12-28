@@ -110,6 +110,8 @@ ai:
     cancel-order-enabled: true
     # 明细退款仅在指定环境显式开启。
     refund-enabled: false
+    # 收货按主订单独授权，公共配置默认关闭。
+    confirm-receipt-enabled: false
     confirmation-ttl: 5m
   shopping:
     retrieval-mode: hybrid

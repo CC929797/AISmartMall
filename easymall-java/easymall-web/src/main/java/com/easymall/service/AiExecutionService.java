@@ -254,6 +254,8 @@ public class AiExecutionService {
                     || UserIntentEnum.CANCEL_PROPOSAL.getKey().equals(bizType)
                     // 明细退款候选与确认卡也使用结构化终态，断线重连后由动作接口读取资金结果。
                     || UserIntentEnum.REFUND_PROPOSAL.getKey().equals(bizType)
+                    // 前端收到结构化候选或动作编号后，按当前登录用户读取收货状态。
+                    || UserIntentEnum.RECEIPT_PROPOSAL.getKey().equals(bizType)
                     || UserIntentEnum.PRODUCT_COMPARISON.getKey().equals(bizType))) {
                 payload = sendCard(message, bizType, text, payload);
             } else if (status == AgentMessageStatusEnum.COMPLETE && "chat".equals(bizType) && errorCode != null && bizData != null) {

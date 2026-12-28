@@ -40,7 +40,15 @@ public record ActionSnapshot(String ruleVersion, List<Item> items, String curren
      * 一行表示一次实际受影响的购买明细，amount 为该行合计金额。
      */
     public record Item(String orderId, String orderItemId, String product, String specification,
-                       int quantity, BigDecimal amount) {
+                       int quantity, BigDecimal amount,
+                       @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+                       String receiptLineHash) {
+        /** 收货时额外固定商品与 SKU 身份，防止同名同价的明细被替换。其他动作保持原有 JSON 和构造方式。 */
+        public Item(String orderId, String orderItemId, String product, String specification,
+                    int quantity, BigDecimal amount) {
+            this(orderId, orderItemId, product, specification, quantity, amount, null);
+        }
+
         public Item {
             if (orderId == null || orderId.isBlank() || quantity < 1 || amount == null || amount.signum() < 0) {
                 throw new IllegalArgumentException("订单明细无效");

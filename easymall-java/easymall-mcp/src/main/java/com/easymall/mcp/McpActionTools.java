@@ -35,6 +35,9 @@ final class McpActionTools {
             case LOOKUP -> "仅查证该动作已绑定的关单结果";
             case REFUND -> "执行用户已确认的单条订单明细全额退款";
             case REFUND_LOOKUP -> "仅查证该动作已绑定的明细退款结果";
+            // 查证只能读取原动作的提交凭据，不能从已完成的主单反推哪张卡执行了收货。
+            case RECEIPT -> "确认用户已核对的主订单收货";
+            case RECEIPT_LOOKUP -> "仅查证本动作的收货结果";
         })).toList();
     }
 

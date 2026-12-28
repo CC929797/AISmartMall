@@ -3,6 +3,7 @@ package com.easymall.configuration;
 import com.easymall.action.ActionExecutor;
 import com.easymall.action.LocalCancellationExecutor;
 import com.easymall.action.LocalRefundExecutor;
+import com.easymall.action.LocalReceiptExecutor;
 import com.easymall.mappers.RefundRequestMapper;
 import com.easymall.refund.RefundService;
 import com.easymall.action.McpActionExecutor;
@@ -63,6 +64,19 @@ public class AiActionConfiguration {
         return switch (executor) {
             case "local" -> new LocalRefundExecutor(requests, refunds);
             case "mcp" -> McpActionExecutor.refund(requests, client.getObject());
+            default -> throw new IllegalArgumentException("ai.action.executor 仅支持 local 或 mcp");
+        };
+    }
+
+    /** 收货单独授权。远程模式只装配 MCP 执行器，遇到超时不能切换到本地再确认一次。 */
+    @Bean
+    @ConditionalOnProperty(name = "ai.action.confirm-receipt-enabled", havingValue = "true")
+    public ActionExecutor receiptExecutor(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, AiActionMapper actions,
+            OrderInfoService service, PlatformTransactionManager manager, ObjectProvider<McpActionClient> client,
+            @Value("${ai.action.executor:local}") String executor) {
+        return switch (executor) {
+            case "local" -> new LocalReceiptExecutor(orders, actions, service, manager);
+            case "mcp" -> McpActionExecutor.receipt(orders, client.getObject());
             default -> throw new IllegalArgumentException("ai.action.executor 仅支持 local 或 mcp");
         };
     }

@@ -2011,6 +2011,29 @@ class ChatResponseBoundaryTest {
         verifyNoInteractions(resolver, orders, vectors, call);
     }
 
+    /** 收货与退款分开分流。即使聊天里写了“确认”，入口也只能返回提案，不能执行订单写操作。 */
+    @Test void receiptOnlyPreparesTheCurrentOrder() {
+        var resolver = mock(com.easymall.service.OrderReceiptService.class);
+        ReflectionTestUtils.setField(component, "orderReceiptService", resolver);
+        message.setUserMessage("请帮我给订单 A1 确认收货");
+        when(resolver.prepare(message, new com.easymall.service.OrderReceiptService.Request("A1")))
+                .thenReturn(new com.easymall.service.OrderReceiptService.Card("receipt-id", List.of()));
+        var answer = component.answer(message, execution, ignored -> {}).block();
+        assertThat(answer.bizType()).isEqualTo("receipt_proposal");
+        assertThat(answer.text()).contains("receipt-id").doesNotContain("已确认收货", "businessRequestId");
+        verify(execution).requireCaller(message.getUserId(), 123);
+        verifyNoInteractions(orders, call);
+    }
+
+    /** 否定句不能再被模型判为办理收货，尤其不能提示用户点击与意愿相反的按钮。 */
+    @Test void declinedReceiptDoesNotReachTheModel() {
+        var resolver = mock(com.easymall.service.OrderReceiptService.class);
+        ReflectionTestUtils.setField(component, "orderReceiptService", resolver);
+        message.setUserMessage("先不要帮我确认收货");
+        assertThat(component.answer(message, execution, ignored -> {}).block().text()).contains("本次不会");
+        verifyNoInteractions(orders, resolver, call);
+    }
+
     /** 本轮明确退款只创建待确认卡，不让模型决定明细、金额或直接执行业务。 */
     @Test void explicitRefundStopsAtProposal() {
         var resolver = mock(com.easymall.service.OrderRefundService.class);

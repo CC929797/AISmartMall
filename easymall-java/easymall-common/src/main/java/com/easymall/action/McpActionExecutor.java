@@ -59,6 +59,12 @@ public final class McpActionExecutor implements ActionExecutor {
                 (owner, target, expected) -> LocalRefundExecutor.matches(requests, owner, target, expected));
     }
 
+    /** 远程收货在 Web 只核对本人订单事实，执行及恢复分别使用写票和查证票。 */
+    public static McpActionExecutor receipt(OrderInfoMapper<OrderInfo, OrderInfoQuery> orders, Client client) {
+        return new McpActionExecutor(Operation.RECEIPT, Operation.RECEIPT_LOOKUP, client,
+                (owner, target, expected) -> LocalReceiptExecutor.matches(orders, owner, target, expected));
+    }
+
     private McpActionExecutor(Operation write, Operation lookup, Client client, Precheck check) {
         this.write = write;
         this.lookup = lookup;

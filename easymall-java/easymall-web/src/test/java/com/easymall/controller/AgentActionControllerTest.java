@@ -69,8 +69,9 @@ class AgentActionControllerTest {
                 .withBean(OrderInfoMapper.class, () -> mock(OrderInfoMapper.class))
                 .withBean(OrderInfoService.class, () -> mock(OrderInfoService.class));
         enabled.run(ctx -> assertThat(ctx.getBean(ActionExecutor.class)).isInstanceOf(LocalCancellationExecutor.class));
-        // 开启退款后，两个工具共用远程客户端但各自只能处理注册的动作类型。
-        enabled.withPropertyValues("ai.action.executor=mcp", "ai.action.refund-enabled=true", "MCP_SERVICE_TOKEN=" + "a".repeat(32))
+        // 收货开关与退款独立。三个执行器共用远程客户端，各自只能处理注册的动作类型。
+        enabled.withPropertyValues("ai.action.executor=mcp", "ai.action.refund-enabled=true",
+                        "ai.action.confirm-receipt-enabled=true", "MCP_SERVICE_TOKEN=" + "a".repeat(32))
                 .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))
                 .withBean(com.easymall.mappers.RefundRequestMapper.class, () -> mock(com.easymall.mappers.RefundRequestMapper.class))
                 .withBean(com.easymall.refund.RefundService.class, () -> mock(com.easymall.refund.RefundService.class))
@@ -78,7 +79,7 @@ class AgentActionControllerTest {
                     assertThat(ctx).hasNotFailed().hasSingleBean(com.easymall.mcp.McpActionClient.class);
                     assertThat(ctx.getBeansOfType(ActionExecutor.class).values())
                             .allMatch(McpActionExecutor.class::isInstance).extracting(ActionExecutor::type)
-                            .containsExactlyInAnyOrder(AiActionType.CANCEL_ORDER, AiActionType.REFUND);
+                            .containsExactlyInAnyOrder(AiActionType.CANCEL_ORDER, AiActionType.REFUND, AiActionType.CONFIRM_RECEIPT);
                 });
         enabled.withPropertyValues("ai.action.executor=mcp", "MCP_SERVICE_TOKEN=" + "a".repeat(32))
                 .withBean(StringRedisTemplate.class, () -> mock(StringRedisTemplate.class))

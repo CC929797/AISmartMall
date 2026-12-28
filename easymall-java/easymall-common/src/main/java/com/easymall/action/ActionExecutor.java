@@ -1,7 +1,7 @@
 package com.easymall.action;
 
 /**
- * 同一种动作在 Web 只装配一个执行器。当前仅开放待付款支付组取消，本地和 MCP 共用关单事务。
+ * 同一种动作在 Web 只装配一个执行器。关单、退款和收货分别授权，本地与 MCP 共用对应业务事务。
  * 未决动作只能调用 lookup 查证，即使部署时切换执行器也不得再次提交。
  */
 public interface ActionExecutor {

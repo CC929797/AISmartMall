@@ -52,6 +52,10 @@ public interface OrderInfoMapper<T,P> extends BaseMapper<T,P> {
 	 /** 退款、发货和收货都先锁主订单，再修改订单明细或物流。 */
 	 T selectOrderForUpdate(@Param("orderId") String orderId);
 
+	/** 按主单分页，再取齐每单未退款的全部明细。指定订单时绝不回退为最近订单列表。 */
+	List<com.easymall.action.ActionSnapshot.Item> receiptLines(@Param("owner") String owner,
+	                                                        @Param("orderId") String orderId);
+
 	/** 按主单编号顺序锁定支付组；调用方校验支付组归属及状态。 */
 	List<T> selectPaymentGroupForUpdate(@Param("payOrderId") String payOrderId);
 

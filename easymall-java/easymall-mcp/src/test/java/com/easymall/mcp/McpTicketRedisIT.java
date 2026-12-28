@@ -88,6 +88,9 @@ class McpTicketRedisIT {
         assertThat(tickets.consumeAction(write, lookup)).isEmpty();
         // 相同动作编号也不能替换业务，失败尝试不能消费原有的有效关单票据。
         assertThat(tickets.consumeAction(write, new McpActionCall(McpActionCall.Operation.REFUND, id))).isEmpty();
+        // 收货写入和查证也不能复用关单票，即使浏览器拿到了相同的动作编号。
+        assertThat(tickets.consumeAction(write, new McpActionCall(McpActionCall.Operation.RECEIPT, id))).isEmpty();
+        assertThat(tickets.consumeAction(check, new McpActionCall(McpActionCall.Operation.RECEIPT_LOOKUP, id))).isEmpty();
         assertThat(tickets.consumeAction(write, new McpActionCall(cancel.operation(), UUID.randomUUID().toString()))).isEmpty();
         assertThat(tickets.consumeAction(new McpCallTicket(write.value(), read.requestId()), cancel)).isEmpty();
         assertThat(tickets.consumeAction(write, cancel)).contains(McpActionCall.Grant.of(action));
