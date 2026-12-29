@@ -91,6 +91,9 @@ public class AiExecutionService {
             throw failure;
         }
         AgentMessage message = acceptance.message();
+        // 准备本地执行对象，是否需要申请容量由会话事务查重后决定。
+        // 查重后才能确定最终的消息号和链路号。重复发送只记录受理耗时，不重复计算模型调用。
+        execution.accepted(message, !acceptance.startExecution());
         if (!acceptance.startExecution()) {
             // 重试只返回原消息快照，避免重复调度和重复占用名额。
             return message;
@@ -146,6 +149,8 @@ public class AiExecutionService {
         AgentMessage stored = result.message();
         if (result.cancelled()) {
             // 先停止本地执行，再通过 Redis 通知，避免通知故障影响对模型订阅的取消。
+            // 先记录取消耗时。下一步取消订阅可能立即触发清理，使登记表里的计时信息失效。
+            tasks.trace(messageId).terminal("CANCELLED", null, null);
             String phase = tasks.cancel(messageId);
             log.info("AI消息已取消 traceId={} messageId={} phase={}", stored.getTraceId(), messageId, phase);
             // 成功写入取消终态并释放占用后，再设置短期 Redis 标记，供转发层拦截迟到的分片。
@@ -175,6 +180,8 @@ public class AiExecutionService {
             try {
                 // 把过期的会话变为超时
                 if (conversations.recoverExpired(message)) {
+                    tasks.trace(message.getMessageId()).terminal("TIMED_OUT", null, AiConversationService.TIMEOUT_CODE);
+                    log.info("AI traceId={} messageId={} event=recovered status=TIMED_OUT", message.getTraceId(), message.getMessageId());
                     tasks.cancel(message.getMessageId());
                     send(message, EventType.FAILED, AgentMessageStatusEnum.TIMED_OUT.getStatus(),
                             null, AiConversationService.TIMEOUT_TEXT, AiConversationService.TIMEOUT_CODE,
@@ -226,6 +233,9 @@ public class AiExecutionService {
             case "INVALID_INTENT_RESPONSE", "INVALID_PRODUCT_RESPONSE", "EMPTY_CHAT_RESPONSE" ->
                     "暂时无法生成有效回答，请换一种说法再试。";
             case "EXECUTION_UNAVAILABLE" -> "购物助手暂时繁忙，请稍后重试。";
+            case "RETRIEVAL_FAILED" -> "检索服务暂时不可用，请稍后再试。";
+            case "CHAT_MODEL_FAILED", "INTENT_MODEL_FAILED", "PRODUCT_MODEL_FAILED" ->
+                    "暂时无法完成智能回答，请稍后重试，或直接使用商城搜索和我的订单。";
             default -> "暂时无法回答，请稍后重试。";
         };
         try {
@@ -273,6 +283,7 @@ public class AiExecutionService {
             }
             EventType event = status == AgentMessageStatusEnum.COMPLETE ? EventType.COMPLETED : EventType.FAILED;
             send(message, event, status.getStatus(), bizType, text, errorCode, payload);
+            tasks.trace(message.getMessageId()).terminal(status.name(), bizType, errorCode);
         }
     }
 
@@ -329,6 +340,14 @@ public class AiExecutionService {
         try {
             // 推送消息给Redis的Topic订阅
             transport.sendMessage(reply);
+            // 以转发层成功接收有效内容为计时终点。这里无法测量浏览器收到消息或完成渲染的时间。
+            if (event == EventType.TEXT_DELTA && text != null && !text.isBlank()) {
+                tasks.trace(message.getMessageId()).first(false);
+            } else if ((event == EventType.BUSINESS_CARD || event == EventType.COMPLETED)
+                    && payload.get("cards") instanceof java.util.List<?> cards && !cards.isEmpty()) {
+                // 单独推送卡片失败时，完成事件仍可能是第一次成功推送非空卡片。
+                tasks.trace(message.getMessageId()).first(true);
+            }
         } catch (RuntimeException exception) {
             // 推送故障只记日志，客户端仍可从历史记录读取已保存的终态。
             logFailure(message, "MESSAGE_PUBLISH_FAILED", exception);

@@ -143,6 +143,7 @@ class ChatResponseBoundaryTest {
 
     @BeforeEach
     void setUp() {
+        when(execution.trace()).thenReturn(com.easymall.observation.AiTrace.NONE);
         when(conversations.isExecutionActive(message)).thenReturn(true);
         ReflectionTestUtils.setField(component, "stages", stages);
         // 按服务类型注入，避免生产代码重命名会话字段后，测试在读取导购状态前就失败。

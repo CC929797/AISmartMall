@@ -1,5 +1,7 @@
 package com.easymall.action;
 
+import com.easymall.observation.AiTrace;
+import io.micrometer.core.instrument.MeterRegistry;
 import com.easymall.exception.BusinessException;
 import com.easymall.mappers.AiActionMapper;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -34,6 +36,8 @@ public final class AiActionService {
     private final AiActionMapper aiActionMapper;
     private final TransactionTemplate tx;
     private final long ttl;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private MeterRegistry meters;
     private final EnumMap<AiActionType, ActionExecutor> handlers = new EnumMap<>(AiActionType.class);
 
     /**
@@ -198,6 +202,7 @@ public final class AiActionService {
             throw new BusinessException("动作执行器未启用");
         }
         var snapshot = decode(action);
+        long started = System.nanoTime();
         ActionExecutor.Outcome outcome = null;
         try {
             if (snapshot != null) {
@@ -209,7 +214,7 @@ public final class AiActionService {
         }
         // 即便调用超时后晚到的结果与后台查证并发，已确定的终态也不能再被覆盖。
         var result = outcome == null ? new ActionExecutor.Outcome(UNKNOWN, null) : outcome;
-        return tx.execute(transaction -> {
+        View committed = tx.execute(transaction -> {
             var a = current(action.ownerId(), action.actionId());
             if (!a.status().accepts(result.status())) {
                 return view(a);
@@ -221,6 +226,19 @@ public final class AiActionService {
             return view(change(a, result.status(), result.status().name(), result.businessResultId(),
                     "SYSTEM", lookup ? executor.lookupToolName() : executor.toolName()));
         });
+        // 事务提交后才做只读关联。观测故障不能改变动作结果或触发第二次执行。
+        try {
+            String traceId = aiActionMapper.traceId(action.ownerId(), action.messageId());
+            // 同一个动作可能先执行、后查证。分开记录这两种调用，避免把查证误算成再次执行业务。
+            String mode = lookup ? "lookup" : "execute";
+            LOG.info("AI traceId={} messageId={} event=action actionId={} type={} mode={} status={}",
+                    traceId, action.messageId(), action.actionId(), action.actionType(), mode, committed.status());
+            new AiTrace(meters, traceId, action.messageId(), started)
+                    .span("action", action.actionType().name() + "_" + mode, committed.status().name(), started);
+        } catch (RuntimeException ignored) {
+            LOG.warn("AI action observation unavailable messageId={}", action.messageId());
+        }
+        return committed;
     }
 
     /**

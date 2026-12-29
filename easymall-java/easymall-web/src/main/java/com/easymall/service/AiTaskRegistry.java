@@ -1,5 +1,9 @@
 package com.easymall.service;
 
+import com.easymall.observation.AiTrace;
+import org.springframework.beans.factory.annotation.Autowired;
+import io.micrometer.core.instrument.MeterRegistry;
+import com.easymall.entity.po.AgentMessage;
 import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.exception.BusinessException;
 import com.easymall.security.CurrentUser;
@@ -19,7 +23,16 @@ import java.util.function.Consumer;
  */
 @Component
 public class AiTaskRegistry {
+    @Autowired(required = false)
+    private MeterRegistry meters;
     private final AiExecutionProperties limits;
+
+    // 登记表只保留本机在途消息。重启后恢复过期任务时没有原始计时起点，不能补算耗时。
+    AiTrace trace(Integer id) {
+        Execution execution = active.get(id);
+        return execution == null ? AiTrace.NONE : execution.trace;
+    }
+
     /**
      * 消息保存并获得 ID 后登记，取消时可用该 ID 直接找到执行对象。
      */
@@ -46,6 +59,8 @@ public class AiTaskRegistry {
     private synchronized void reserve(Execution execution) {
         int usedByOwner = byOwner.getOrDefault(execution.owner, 0);
         if (stopping || count >= limits.getMaxInFlight() || usedByOwner >= limits.getMaxInFlightPerUser()) {
+            String reason = stopping ? "stopping" : count >= limits.getMaxInFlight() ? "instance" : "user";
+            new AiTrace(meters, null, null, execution.started).decision("admission_rejected", reason);
             throw new BusinessException("购物助手暂时繁忙，请稍后重试。");
         }
         count++;
@@ -90,6 +105,19 @@ public class AiTaskRegistry {
      */
     public final class Execution {
         private final String owner;
+        // 提前到受理事务之前计时，这样首响应耗时也包含查重、申请名额和消息落库。
+        private final long started = System.nanoTime();
+        private AiTrace trace = AiTrace.NONE;
+
+        void accepted(AgentMessage message, boolean duplicate) {
+            trace = new AiTrace(meters, message.getTraceId(), message.getMessageId(), started);
+            trace.accepted(duplicate);
+        }
+
+        public AiTrace trace() {
+            return trace;
+        }
+
         private final Disposable.Swap subscription = Disposables.swap();
         private volatile String phase = "QUEUE";
         private volatile Consumer<String> stageListener = ignored -> {};

@@ -7,6 +7,10 @@ import java.util.List;
 
 /** 动作与审计共享 Mapper，事务由 AiActionService 统一管理。用户路径始终带归属条件。 */
 public interface AiActionMapper {
+    // 动作确认可能晚于聊天结束。用消息号和所属用户找回原链路，只读取关联所需的 trace_id。
+    @org.apache.ibatis.annotations.Select("SELECT trace_id FROM agent_message WHERE message_id=#{message} AND user_id=#{owner}")
+    String traceId(@Param("owner") String owner, @Param("message") int messageId);
+
     /**
      * 从本人会话消息创建，重复调用通过消息唯一键复用原提案。
      */

@@ -311,6 +311,8 @@ def evaluate(output, dataset_path, fixture_path):
     (output / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     strategy = meta.get('retrievalMode')
     title = f'# 步骤 19 商品召回对照评测（{strategy}）' if strategy else '# 步骤 17 AI 基线评测'
+    if meta.get('smoke'):
+        title = f"# 步骤 24 模型与 Prompt 回归（{meta['smoke']}）"
     lines = [title, '',
              f"本轮使用{'真实模型' if meta['mode'] == 'real' else '固定 Mock，结果用于本地回归'}。",
              f"运行 `{meta['runId']}`，共选择 {len(cases)} 条用例，代码版本 `{meta['codeRevision']}`。",
@@ -342,4 +344,11 @@ def evaluate(output, dataset_path, fixture_path):
     lines += ['', '## 原始记录', '', '- [运行配置](run.json)', '- [逐条判定](results.json)',
               '- [检索、事件和最终结果](actual.jsonl)', '- [模型输出与用量](model.jsonl)',
               '- 本地执行日志为 `maven.log`，由评测运行器生成。', '']
+    if meta.get('smoke') and (output / 'prompt-versions.json').exists():
+        # 从本轮保存的快照生成报告，即使之后发布了新模板，仍能核对当时使用的版本和摘要。
+        snapshots = json.loads((output / 'prompt-versions.json').read_text(encoding='utf-8'))
+        lines += ['## Prompt 版本', '', '| 模板 | 版本 | 内容摘要 |', '|---|---:|---|']
+        for key, snapshot in snapshots.items():
+            lines.append(f"| {key} | {snapshot['version']} | `{snapshot['hash']}` |")
+        lines.append('')
     (output / 'report.md').write_text('\n'.join(lines), encoding='utf-8')

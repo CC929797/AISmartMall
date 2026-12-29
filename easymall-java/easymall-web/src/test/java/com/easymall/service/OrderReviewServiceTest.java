@@ -109,7 +109,7 @@ class OrderReviewServiceTest {
     @Test void modelCannotInventFacts() {
         message();
         String original = "轻不滑";
-        when(model.prompt().system(anyString()).user(original).call().content())
+        when(model.prompt().advisors(any(com.easymall.component.LoggerAdvisor.class)).system(anyString()).user(original).call().content())
                 .thenReturn("轻，不滑。", "轻，不滑，包装也很好。", "轻，滑。", "", null)
                 .thenThrow(new IllegalStateException("模拟超时"));
         assertThat(reviews.polish("U", 1, original)).isEqualTo("轻，不滑。");

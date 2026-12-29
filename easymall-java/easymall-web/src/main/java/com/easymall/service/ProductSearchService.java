@@ -9,6 +9,7 @@ import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.service.ProductFactService.ProductMatch;
 import com.easymall.service.ProductFactService.RecommendationResult;
 import com.easymall.task.RagDataTask;
+import com.easymall.observation.AiTrace;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.SearchRequest;
@@ -286,12 +287,17 @@ public class ProductSearchService {
      * @param <T> 召回结果类型。
      */
     private static <T> Lane<T> attempt(String name, Supplier<List<T>> search) {
+        long started = System.nanoTime();
         try {
-            return new Lane<>(search.get(), null);
+            var hits = search.get();
+            // 两路分别计时。正常返回空集合记为 empty，调用异常在下方记为 error。
+            AiTrace.current().span("retrieval", name, hits.isEmpty() ? "empty" : "hit", started);
+            return new Lane<>(hits, null);
         } catch (RuntimeException error) {
             if (Thread.currentThread().isInterrupted()) {
                 throw error;
             }
+            AiTrace.current().span("retrieval", name, "error", started);
             log.warn("导购召回通路异常 lane={} type={}", name, error.getClass().getSimpleName());
             return new Lane<>(List.of(), error);
         }

@@ -108,6 +108,25 @@ class AiExecutionServiceTest {
     }
 
     @Test
+    void firstTextCountsOnlyTheFirstPublishedNonBlankChunk() {
+        var meters = new io.micrometer.core.instrument.simple.SimpleMeterRegistry();
+        ReflectionTestUtils.setField(registry, "meters", meters);
+        when(chat.answer(same(accepted), any(), any())).thenAnswer(invocation -> {
+            java.util.function.Consumer<String> chunk = invocation.getArgument(2);
+            chunk.accept(" ");
+            assertThat(meters.find("ai.response.first.token").timer()).isNull();
+            chunk.accept("a");
+            chunk.accept("b");
+            return Mono.just(new Answer("chat", " ab", null, null));
+        });
+        service.sendMessage(OWNER, "question", null, null);
+        org.awaitility.Awaitility.await().untilAsserted(() ->
+                assertThat(meters.get("ai.request.duration").tag("status", "COMPLETE").timer().count()).isOne());
+        assertThat(meters.get("ai.response.first.token").timer().count()).isOne();
+        assertThat(meters.find("ai.response.first.card").timer()).isNull();
+    }
+
+    @Test
     void streamErrorReplacesPartialTextWithADurableFailure() {
         when(chat.answer(same(accepted), any(), any())).thenAnswer(invocation -> {
             java.util.function.Consumer<String> chunk = invocation.getArgument(2);

@@ -29,6 +29,10 @@ import java.util.function.Function;
 @Component
 @ConditionalOnProperty(name = "ai.mcp.read-client.enabled", havingValue = "true")
 public final class McpReadClient implements AutoCloseable {
+    public static final class ToolRejected extends IllegalStateException {
+        private ToolRejected() { super("MCP 只读工具拒绝请求"); }
+    }
+
     private static final ObjectMapper JSON = new ObjectMapper();
     private final McpCallTicketService mcpCallTicketService;
     private final McpAsyncClient mcpAsyncClient;
@@ -84,6 +88,7 @@ public final class McpReadClient implements AutoCloseable {
     private <T> Mono<Optional<T>> read(CurrentUser user, McpReadCall call, Class<T> type, Function<T, String> id) {
         // 管理调用流程和会话恢复后开始远程调用
         return call(user, call).map(result -> {
+            if (Boolean.TRUE.equals(result.isError())) throw new ToolRejected();
             if (Boolean.FALSE.equals(result.isError()) && result.content().size() == 1
                     && result.content().getFirst() instanceof McpSchema.TextContent text) {
                 try {

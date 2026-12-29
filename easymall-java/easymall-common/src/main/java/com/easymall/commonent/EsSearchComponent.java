@@ -16,6 +16,7 @@ import com.easymall.utils.JsonUtils;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import com.easymall.observation.AiTrace;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -116,7 +117,9 @@ public class EsSearchComponent {
                 .stream().map(SearchHit::getContent).toList();
 
         // 复用关键词索引自己的版本校验。异常向导购执行层传播，以区分服务失败和确实无命中。
-        return visibleProducts(hits).stream().map(ProductInfoDTO::getProductId).distinct().toList();
+        var visible = visibleProducts(hits);
+        AiTrace.current().index("keyword", hits.size(), visible, ProductInfoDTO::getProductId, ProductInfoDTO::getSyncVersion);
+        return visible.stream().map(ProductInfoDTO::getProductId).distinct().toList();
     }
 
     /**

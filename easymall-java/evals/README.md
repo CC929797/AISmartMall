@@ -4,6 +4,17 @@
 
 2026 年 12 月 7 日的真实模型结果见 [步骤 17 验收报告](../docs/verification/17-ai-baseline.md) 和 [冻结的逐条数据](runs/baseline-v1/report.md)。
 
+## 步骤 24 模型与 Prompt 冒烟
+
+每次修改 Prompt、模型或模型路由后，在隔离环境运行以下命令。前置条件同下文。模拟模式验证接口、业务断言和回归流程，发布前用目标模型和对应模板复验，检查报告中的模板版本、内容摘要、模型、失败样本及耗时。发布判断由维护者做出，脚本不会修改发布指针。
+
+```powershell
+python -B evals/run.py --smoke --mode mock
+python -B evals/run.py --smoke --mode real --provider-config easymall-web/src/main/resources/application-dev.yml
+```
+
+真实模式会向配置的供应商发送合成样本并产生费用。固定集合 `step24-v1` 使用 hybrid 和双套件。覆盖 P01、P04、P07、P11、P14、P16、F01、F05、C01、O01、O04、O06。12 条完整对话中有 7 条另做独立检索。未测、判定失败、执行出错或缺版本文件都会返回非零退出码。每次生成独立的 run.json、prompt-versions.json、results.json 和 report.md。修改样本集合需升级版本。该集合不替代写确认与 UNKNOWN 查证测试，后者由 AiActionMySqlIT 单独验证。
+
 ## 运行
 
 使用 JDK 21、Maven、Python 3 和阶段 0 的隔离 MySQL、Redis、Elasticsearch。隔离库需已应用步骤 11A、13、14、15 的迁移，并准备 `config/local/web.yml`。容器与配置的入口见 [脚本说明](../scripts/README.md#独立联调准备)。从后端项目根目录执行。

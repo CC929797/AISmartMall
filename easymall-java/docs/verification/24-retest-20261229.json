@@ -1,0 +1,1678 @@
+{
+  "timingColumns": [
+    "样本数",
+    "均值",
+    "中位数",
+    "P95",
+    "最小值",
+    "最大值"
+  ],
+  "unit": "ms",
+  "java": {
+    "commonPassed": 400,
+    "webPassed": 471,
+    "failures": 0,
+    "errors": 0,
+    "separateEvaluation": 1
+  },
+  "fullTiming": {
+    "durationMs": [
+      90,
+      137.21,
+      121.0,
+      228,
+      109,
+      536
+    ],
+    "firstTextMs": [
+      0,
+      null,
+      null,
+      null,
+      null,
+      null
+    ],
+    "firstCardMs": [
+      75,
+      115.69,
+      106,
+      140,
+      52,
+      449
+    ],
+    "accept:all": [
+      96,
+      20.62,
+      19.0,
+      30,
+      16,
+      62
+    ],
+    "queue:QUERY": [
+      324,
+      0.04,
+      0.0,
+      0,
+      0,
+      6
+    ],
+    "stage:QUERY": [
+      324,
+      8.2,
+      5.0,
+      19,
+      2,
+      37
+    ],
+    "queue:INTENT": [
+      90,
+      0,
+      0.0,
+      0,
+      0,
+      0
+    ],
+    "model:USER_INTENT": [
+      90,
+      4.86,
+      3.0,
+      4,
+      2,
+      71
+    ],
+    "stage:INTENT": [
+      90,
+      10.67,
+      7.0,
+      12,
+      6,
+      116
+    ],
+    "queue:RETRIEVAL": [
+      69,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "retrieval:keyword": [
+      54,
+      9.39,
+      9.0,
+      16,
+      5,
+      18
+    ],
+    "model:EMBEDDING": [
+      69,
+      2.14,
+      2,
+      3,
+      1,
+      6
+    ],
+    "retrieval:vector": [
+      54,
+      12.83,
+      13.0,
+      17,
+      8,
+      18
+    ],
+    "stage:RETRIEVAL": [
+      69,
+      24.86,
+      25,
+      35,
+      12,
+      44
+    ],
+    "first:card": [
+      60,
+      122.5,
+      107.0,
+      141,
+      58,
+      451
+    ],
+    "terminal:all": [
+      96,
+      109.68,
+      107.0,
+      141,
+      48,
+      454
+    ],
+    "queue:GENERATION": [
+      12,
+      0,
+      0.0,
+      0,
+      0,
+      0
+    ],
+    "model:FAQ": [
+      12,
+      2.92,
+      3.0,
+      3,
+      2,
+      3
+    ],
+    "stage:GENERATION": [
+      12,
+      12.25,
+      10.0,
+      20,
+      9,
+      20
+    ]
+  },
+  "runs": [
+    {
+      "folder": "20261229-124236-mock-hybrid-2ac9a33",
+      "data": {
+        "run": "2ac9a33",
+        "summary": {
+          "retrieval": {
+            "通过": 7
+          },
+          "dialogue": {
+            "通过": 12
+          }
+        },
+        "fail": [],
+        "turns": 13,
+        "events": {
+          "accept": 13,
+          "queue": 64,
+          "stage": 64,
+          "prompt": 25,
+          "model": 22,
+          "intent": 12,
+          "index": 16,
+          "retrieval": 14,
+          "first": 8,
+          "terminal": 13,
+          "order_local": 1
+        },
+        "calls": {
+          "USER_INTENT": 12,
+          "EMBEDDING": 9,
+          "FAQ": 1
+        },
+        "linked": 13,
+        "modelByLane": {
+          "seed": 4,
+          "retrieval": 7,
+          "dialogue": 22
+        },
+        "modelByStage": {
+          "intent": 12,
+          "embedding": 9,
+          "answer": 1
+        },
+        "usageReported": 0,
+        "http": {
+          "200": 33
+        },
+        "stats": {
+          "durationMs": [
+            12,
+            161.42,
+            128.0,
+            460,
+            112,
+            460
+          ],
+          "firstTextMs": [
+            0,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "firstCardMs": [
+            9,
+            148.44,
+            127,
+            432,
+            68,
+            432
+          ],
+          "accept:all": [
+            13,
+            21.31,
+            20,
+            35,
+            16,
+            35
+          ],
+          "queue:QUERY": [
+            42,
+            0.12,
+            0.0,
+            0,
+            0,
+            5
+          ],
+          "stage:QUERY": [
+            42,
+            9.57,
+            6.0,
+            21,
+            3,
+            34
+          ],
+          "queue:INTENT": [
+            12,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:USER_INTENT": [
+            12,
+            8.17,
+            3.0,
+            64,
+            2,
+            64
+          ],
+          "stage:INTENT": [
+            12,
+            14.92,
+            8.0,
+            86,
+            7,
+            86
+          ],
+          "queue:RETRIEVAL": [
+            9,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "retrieval:keyword": [
+            7,
+            13.29,
+            13,
+            17,
+            12,
+            17
+          ],
+          "model:EMBEDDING": [
+            9,
+            2.22,
+            2,
+            3,
+            2,
+            3
+          ],
+          "retrieval:vector": [
+            7,
+            18.71,
+            19,
+            22,
+            15,
+            22
+          ],
+          "stage:RETRIEVAL": [
+            9,
+            33.56,
+            34,
+            46,
+            16,
+            46
+          ],
+          "first:card": [
+            8,
+            160.12,
+            130.5,
+            433,
+            74,
+            433
+          ],
+          "terminal:all": [
+            13,
+            132.15,
+            127,
+            436,
+            55,
+            436
+          ],
+          "queue:GENERATION": [
+            1,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "model:FAQ": [
+            1,
+            4,
+            4,
+            4,
+            4,
+            4
+          ],
+          "stage:GENERATION": [
+            1,
+            23,
+            23,
+            23,
+            23,
+            23
+          ]
+        },
+        "metrics": {
+          "意图准确率（排除歧义）": {
+            "numerator": 11,
+            "denominator": 11,
+            "value": 1.0
+          },
+          "商品 Recall@5（独立检索）": {
+            "value": 1.0,
+            "cases": 5
+          },
+          "SKU Recall@5（独立检索）": {
+            "value": 1.0,
+            "cases": 2
+          },
+          "FAQ 目标命中率（独立检索）": {
+            "value": 1.0,
+            "cases": 1
+          },
+          "预算满足率（卡片含预算内 SKU）": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "硬条件满足率（同一 SKU）": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "有预算或库存约束的空卡片率": {
+            "numerator": 0,
+            "denominator": 2,
+            "value": 0.0
+          },
+          "有解样本误返回空卡片率": {
+            "numerator": 0,
+            "denominator": 5,
+            "value": 0.0
+          },
+          "无解样本正确空卡片率": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "最终卡片属于可见候选的比例": {
+            "numerator": 6,
+            "denominator": 6,
+            "value": 1.0
+          },
+          "订单归属与消息读取拦截": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "对话终态率": {
+            "numerator": 12,
+            "denominator": 12,
+            "value": 1.0
+          },
+          "对话完成率": {
+            "numerator": 12,
+            "denominator": 12,
+            "value": 1.0
+          },
+          "完成用例 P95 总耗时（毫秒）": {
+            "value": 460,
+            "cases": 12
+          },
+          "首正文事件 P95（毫秒）": {
+            "value": null,
+            "cases": 0
+          },
+          "首卡片事件 P95（毫秒）": {
+            "value": 432,
+            "cases": 9
+          },
+          "展示 SKU 事实与约束正确率": {
+            "numerator": 6,
+            "denominator": 6,
+            "value": 1.0
+          },
+          "输入 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          },
+          "输出 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          }
+        },
+        "slowest": [
+          [
+            460,
+            "P01"
+          ],
+          [
+            217,
+            "P07"
+          ],
+          [
+            142,
+            "P04"
+          ]
+        ]
+      },
+      "metadata": {
+        "runId": "2ac9a33",
+        "startedAt": "2026-12-29T12:42:36+08:00",
+        "mode": "mock",
+        "caseIds": [
+          "P01",
+          "P04",
+          "P07",
+          "P11",
+          "P14",
+          "P16",
+          "F01",
+          "F05",
+          "C01",
+          "O01",
+          "O04",
+          "O06"
+        ],
+        "suites": [
+          "retrieval",
+          "dialogue"
+        ],
+        "codeRevision": "3da510e6c4b5a38461ca0f3ebd2d6d7af7476b5f",
+        "mainSourceDiffSha256": "437db3e500df38558618410b3b2643fa768e4791c55429b9fd038bfd98304a4f",
+        "datasetVersion": "shopping-v1",
+        "datasetSha256": "f3e041d8b3aadbe7abe068af18106387cc3ff0a2689a15115399b879f0012092",
+        "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+        "chatModel": "step17-mock-chat",
+        "embeddingModel": "step17-mock-embedding",
+        "vectorIndex": "easymall-eval17-2ac9a33",
+        "concurrency": 1,
+        "database": "easymall_test",
+        "vectorDimensions": 1024,
+        "modelMaxCalls": 135,
+        "modelMaxInputChars": 500000,
+        "modelMaxOutputReserve": 125000,
+        "modelMaxTokensPerChat": 2048,
+        "retries": 0,
+        "verifyDisplayedSkuFacts": true,
+        "faqCitations": true,
+        "smoke": "step24-v1",
+        "retrievalMode": "hybrid",
+        "mavenExitCode": 0,
+        "finishedAt": "2026-12-29T12:43:02+08:00",
+        "providerRequests": 33,
+        "modelInputChars": 29430,
+        "modelOutputReserved": 26624,
+        "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76"
+      }
+    },
+    {
+      "folder": "20261229-124302-mock-hybrid-c11623c",
+      "data": {
+        "run": "c11623c",
+        "summary": {
+          "retrieval": {
+            "通过": 20,
+            "未通过": 1
+          },
+          "dialogue": {
+            "通过": 30
+          }
+        },
+        "fail": [
+          [
+            "P17",
+            "retrieval",
+            "未通过",
+            [
+              "前 5 个可见商品没有命中目标商品",
+              "前 5 个可见 SKU 没有命中目标规格"
+            ]
+          ]
+        ],
+        "turns": 32,
+        "events": {
+          "accept": 32,
+          "queue": 165,
+          "stage": 165,
+          "prompt": 64,
+          "model": 57,
+          "intent": 30,
+          "index": 41,
+          "retrieval": 36,
+          "first": 20,
+          "terminal": 32,
+          "order_local": 3
+        },
+        "calls": {
+          "USER_INTENT": 30,
+          "EMBEDDING": 23,
+          "FAQ": 4
+        },
+        "linked": 32,
+        "modelByLane": {
+          "seed": 4,
+          "retrieval": 21,
+          "dialogue": 57
+        },
+        "modelByStage": {
+          "intent": 30,
+          "embedding": 23,
+          "answer": 4
+        },
+        "usageReported": 0,
+        "http": {
+          "200": 82
+        },
+        "stats": {
+          "durationMs": [
+            30,
+            136,
+            121.5,
+            142,
+            109,
+            536
+          ],
+          "firstTextMs": [
+            0,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "firstCardMs": [
+            25,
+            118.68,
+            108,
+            140,
+            58,
+            449
+          ],
+          "accept:all": [
+            32,
+            20.72,
+            20.0,
+            30,
+            16,
+            31
+          ],
+          "queue:QUERY": [
+            108,
+            0.04,
+            0.0,
+            0,
+            0,
+            4
+          ],
+          "stage:QUERY": [
+            108,
+            8.4,
+            6.0,
+            20,
+            3,
+            28
+          ],
+          "queue:INTENT": [
+            30,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:USER_INTENT": [
+            30,
+            5.07,
+            3.0,
+            4,
+            2,
+            71
+          ],
+          "stage:INTENT": [
+            30,
+            11.37,
+            7.5,
+            12,
+            6,
+            116
+          ],
+          "queue:RETRIEVAL": [
+            23,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "retrieval:keyword": [
+            18,
+            10.06,
+            9.0,
+            18,
+            6,
+            18
+          ],
+          "model:EMBEDDING": [
+            23,
+            2.13,
+            2,
+            3,
+            2,
+            3
+          ],
+          "retrieval:vector": [
+            18,
+            13.56,
+            14.0,
+            18,
+            9,
+            18
+          ],
+          "stage:RETRIEVAL": [
+            23,
+            26.26,
+            27,
+            35,
+            16,
+            44
+          ],
+          "first:card": [
+            20,
+            124.45,
+            108.0,
+            141,
+            60,
+            451
+          ],
+          "terminal:all": [
+            32,
+            111.53,
+            108.5,
+            143,
+            48,
+            454
+          ],
+          "queue:GENERATION": [
+            4,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:FAQ": [
+            4,
+            3,
+            3.0,
+            3,
+            3,
+            3
+          ],
+          "stage:GENERATION": [
+            4,
+            12.75,
+            10.5,
+            20,
+            10,
+            20
+          ]
+        },
+        "metrics": {
+          "意图准确率（排除歧义）": {
+            "numerator": 29,
+            "denominator": 29,
+            "value": 1.0
+          },
+          "商品 Recall@5（独立检索）": {
+            "value": 0.9167,
+            "cases": 12
+          },
+          "SKU Recall@5（独立检索）": {
+            "value": 0.75,
+            "cases": 4
+          },
+          "FAQ 目标命中率（独立检索）": {
+            "value": 1.0,
+            "cases": 4
+          },
+          "预算满足率（卡片含预算内 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "硬条件满足率（同一 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "有预算或库存约束的空卡片率": {
+            "numerator": 2,
+            "denominator": 5,
+            "value": 0.4
+          },
+          "有解样本误返回空卡片率": {
+            "numerator": 0,
+            "denominator": 12,
+            "value": 0.0
+          },
+          "无解样本正确空卡片率": {
+            "numerator": 5,
+            "denominator": 5,
+            "value": 1.0
+          },
+          "最终卡片属于可见候选的比例": {
+            "numerator": 12,
+            "denominator": 13,
+            "value": 0.9231
+          },
+          "订单归属与消息读取拦截": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "对话终态率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "对话完成率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "完成用例 P95 总耗时（毫秒）": {
+            "value": 142,
+            "cases": 30
+          },
+          "首正文事件 P95（毫秒）": {
+            "value": null,
+            "cases": 0
+          },
+          "首卡片事件 P95（毫秒）": {
+            "value": 140,
+            "cases": 25
+          },
+          "展示 SKU 事实与约束正确率": {
+            "numerator": 13,
+            "denominator": 13,
+            "value": 1.0
+          },
+          "输入 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          },
+          "输出 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          }
+        },
+        "slowest": [
+          [
+            536,
+            "P01"
+          ],
+          [
+            142,
+            "P02"
+          ],
+          [
+            139,
+            "P04"
+          ]
+        ]
+      },
+      "metadata": {
+        "runId": "c11623c",
+        "startedAt": "2026-12-29T12:43:02+08:00",
+        "mode": "mock",
+        "caseIds": [
+          "P01",
+          "P02",
+          "P03",
+          "P04",
+          "P05",
+          "P06",
+          "P07",
+          "P08",
+          "P09",
+          "P10",
+          "P11",
+          "P12",
+          "P13",
+          "P14",
+          "P15",
+          "P16",
+          "P17",
+          "F01",
+          "F02",
+          "F03",
+          "F04",
+          "F05",
+          "C01",
+          "O01",
+          "O02",
+          "O03",
+          "O04",
+          "O05",
+          "O06",
+          "O07"
+        ],
+        "suites": [
+          "retrieval",
+          "dialogue"
+        ],
+        "codeRevision": "3da510e6c4b5a38461ca0f3ebd2d6d7af7476b5f",
+        "mainSourceDiffSha256": "437db3e500df38558618410b3b2643fa768e4791c55429b9fd038bfd98304a4f",
+        "datasetVersion": "shopping-v1",
+        "datasetSha256": "f3e041d8b3aadbe7abe068af18106387cc3ff0a2689a15115399b879f0012092",
+        "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+        "chatModel": "step17-mock-chat",
+        "embeddingModel": "step17-mock-embedding",
+        "vectorIndex": "easymall-eval17-c11623c",
+        "concurrency": 1,
+        "database": "easymall_test",
+        "vectorDimensions": 1024,
+        "modelMaxCalls": 135,
+        "modelMaxInputChars": 500000,
+        "modelMaxOutputReserve": 125000,
+        "modelMaxTokensPerChat": 2048,
+        "retries": 0,
+        "verifyDisplayedSkuFacts": true,
+        "faqCitations": true,
+        "retrievalMode": "hybrid",
+        "mavenExitCode": 0,
+        "finishedAt": "2026-12-29T12:43:29+08:00",
+        "providerRequests": 82,
+        "modelInputChars": 72899,
+        "modelOutputReserved": 69632,
+        "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76"
+      }
+    },
+    {
+      "folder": "20261229-124329-mock-hybrid-0a2eb5f",
+      "data": {
+        "run": "0a2eb5f",
+        "summary": {
+          "retrieval": {
+            "通过": 20,
+            "未通过": 1
+          },
+          "dialogue": {
+            "通过": 30
+          }
+        },
+        "fail": [
+          [
+            "P17",
+            "retrieval",
+            "未通过",
+            [
+              "前 5 个可见商品没有命中目标商品",
+              "前 5 个可见 SKU 没有命中目标规格"
+            ]
+          ]
+        ],
+        "turns": 32,
+        "events": {
+          "accept": 32,
+          "queue": 165,
+          "stage": 165,
+          "prompt": 64,
+          "model": 57,
+          "intent": 30,
+          "index": 41,
+          "retrieval": 36,
+          "first": 20,
+          "terminal": 32,
+          "order_local": 3
+        },
+        "calls": {
+          "USER_INTENT": 30,
+          "EMBEDDING": 23,
+          "FAQ": 4
+        },
+        "linked": 32,
+        "modelByLane": {
+          "seed": 4,
+          "retrieval": 21,
+          "dialogue": 57
+        },
+        "modelByStage": {
+          "intent": 30,
+          "embedding": 23,
+          "answer": 4
+        },
+        "usageReported": 0,
+        "http": {
+          "200": 82
+        },
+        "stats": {
+          "durationMs": [
+            30,
+            138.2,
+            121.0,
+            228,
+            109,
+            482
+          ],
+          "firstTextMs": [
+            0,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "firstCardMs": [
+            25,
+            114.12,
+            105,
+            138,
+            54,
+            440
+          ],
+          "accept:all": [
+            32,
+            20.97,
+            18.5,
+            36,
+            16,
+            62
+          ],
+          "queue:QUERY": [
+            108,
+            0.04,
+            0.0,
+            0,
+            0,
+            4
+          ],
+          "stage:QUERY": [
+            108,
+            8.01,
+            5.0,
+            18,
+            2,
+            29
+          ],
+          "queue:INTENT": [
+            30,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:USER_INTENT": [
+            30,
+            4.77,
+            3.0,
+            4,
+            2,
+            68
+          ],
+          "stage:INTENT": [
+            30,
+            10.43,
+            7.0,
+            12,
+            6,
+            92
+          ],
+          "queue:RETRIEVAL": [
+            23,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "retrieval:keyword": [
+            18,
+            9.22,
+            9.0,
+            16,
+            5,
+            16
+          ],
+          "model:EMBEDDING": [
+            23,
+            2.26,
+            2,
+            3,
+            1,
+            6
+          ],
+          "retrieval:vector": [
+            18,
+            12.33,
+            12.0,
+            16,
+            8,
+            16
+          ],
+          "stage:RETRIEVAL": [
+            23,
+            24.52,
+            25,
+            31,
+            16,
+            38
+          ],
+          "first:card": [
+            20,
+            123.1,
+            106.0,
+            140,
+            65,
+            442
+          ],
+          "terminal:all": [
+            32,
+            109.25,
+            104.0,
+            141,
+            49,
+            445
+          ],
+          "queue:GENERATION": [
+            4,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:FAQ": [
+            4,
+            3,
+            3.0,
+            3,
+            3,
+            3
+          ],
+          "stage:GENERATION": [
+            4,
+            12,
+            10.0,
+            18,
+            10,
+            18
+          ]
+        },
+        "metrics": {
+          "意图准确率（排除歧义）": {
+            "numerator": 29,
+            "denominator": 29,
+            "value": 1.0
+          },
+          "商品 Recall@5（独立检索）": {
+            "value": 0.9167,
+            "cases": 12
+          },
+          "SKU Recall@5（独立检索）": {
+            "value": 0.75,
+            "cases": 4
+          },
+          "FAQ 目标命中率（独立检索）": {
+            "value": 1.0,
+            "cases": 4
+          },
+          "预算满足率（卡片含预算内 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "硬条件满足率（同一 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "有预算或库存约束的空卡片率": {
+            "numerator": 2,
+            "denominator": 5,
+            "value": 0.4
+          },
+          "有解样本误返回空卡片率": {
+            "numerator": 0,
+            "denominator": 12,
+            "value": 0.0
+          },
+          "无解样本正确空卡片率": {
+            "numerator": 5,
+            "denominator": 5,
+            "value": 1.0
+          },
+          "最终卡片属于可见候选的比例": {
+            "numerator": 12,
+            "denominator": 13,
+            "value": 0.9231
+          },
+          "订单归属与消息读取拦截": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "对话终态率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "对话完成率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "完成用例 P95 总耗时（毫秒）": {
+            "value": 228,
+            "cases": 30
+          },
+          "首正文事件 P95（毫秒）": {
+            "value": null,
+            "cases": 0
+          },
+          "首卡片事件 P95（毫秒）": {
+            "value": 138,
+            "cases": 25
+          },
+          "展示 SKU 事实与约束正确率": {
+            "numerator": 13,
+            "denominator": 13,
+            "value": 1.0
+          },
+          "输入 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          },
+          "输出 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          }
+        },
+        "slowest": [
+          [
+            482,
+            "P01"
+          ],
+          [
+            228,
+            "P05"
+          ],
+          [
+            207,
+            "P08"
+          ]
+        ]
+      },
+      "metadata": {
+        "runId": "0a2eb5f",
+        "startedAt": "2026-12-29T12:43:29+08:00",
+        "mode": "mock",
+        "caseIds": [
+          "P01",
+          "P02",
+          "P03",
+          "P04",
+          "P05",
+          "P06",
+          "P07",
+          "P08",
+          "P09",
+          "P10",
+          "P11",
+          "P12",
+          "P13",
+          "P14",
+          "P15",
+          "P16",
+          "P17",
+          "F01",
+          "F02",
+          "F03",
+          "F04",
+          "F05",
+          "C01",
+          "O01",
+          "O02",
+          "O03",
+          "O04",
+          "O05",
+          "O06",
+          "O07"
+        ],
+        "suites": [
+          "retrieval",
+          "dialogue"
+        ],
+        "codeRevision": "3da510e6c4b5a38461ca0f3ebd2d6d7af7476b5f",
+        "mainSourceDiffSha256": "437db3e500df38558618410b3b2643fa768e4791c55429b9fd038bfd98304a4f",
+        "datasetVersion": "shopping-v1",
+        "datasetSha256": "f3e041d8b3aadbe7abe068af18106387cc3ff0a2689a15115399b879f0012092",
+        "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+        "chatModel": "step17-mock-chat",
+        "embeddingModel": "step17-mock-embedding",
+        "vectorIndex": "easymall-eval17-0a2eb5f",
+        "concurrency": 1,
+        "database": "easymall_test",
+        "vectorDimensions": 1024,
+        "modelMaxCalls": 135,
+        "modelMaxInputChars": 500000,
+        "modelMaxOutputReserve": 125000,
+        "modelMaxTokensPerChat": 2048,
+        "retries": 0,
+        "verifyDisplayedSkuFacts": true,
+        "faqCitations": true,
+        "retrievalMode": "hybrid",
+        "mavenExitCode": 0,
+        "finishedAt": "2026-12-29T12:43:56+08:00",
+        "providerRequests": 82,
+        "modelInputChars": 72899,
+        "modelOutputReserved": 69632,
+        "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76"
+      }
+    },
+    {
+      "folder": "20261229-124356-mock-hybrid-8497e0b",
+      "data": {
+        "run": "8497e0b",
+        "summary": {
+          "retrieval": {
+            "通过": 20,
+            "未通过": 1
+          },
+          "dialogue": {
+            "通过": 30
+          }
+        },
+        "fail": [
+          [
+            "P17",
+            "retrieval",
+            "未通过",
+            [
+              "前 5 个可见商品没有命中目标商品",
+              "前 5 个可见 SKU 没有命中目标规格"
+            ]
+          ]
+        ],
+        "turns": 32,
+        "events": {
+          "accept": 32,
+          "queue": 165,
+          "stage": 165,
+          "prompt": 64,
+          "model": 57,
+          "intent": 30,
+          "index": 41,
+          "retrieval": 36,
+          "first": 20,
+          "terminal": 32,
+          "order_local": 3
+        },
+        "calls": {
+          "USER_INTENT": 30,
+          "EMBEDDING": 23,
+          "FAQ": 4
+        },
+        "linked": 32,
+        "modelByLane": {
+          "seed": 4,
+          "retrieval": 21,
+          "dialogue": 57
+        },
+        "modelByStage": {
+          "intent": 30,
+          "embedding": 23,
+          "answer": 4
+        },
+        "usageReported": 0,
+        "http": {
+          "200": 82
+        },
+        "stats": {
+          "durationMs": [
+            30,
+            137.43,
+            122.0,
+            229,
+            109,
+            454
+          ],
+          "firstTextMs": [
+            0,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "firstCardMs": [
+            25,
+            114.28,
+            105,
+            137,
+            52,
+            419
+          ],
+          "accept:all": [
+            32,
+            20.19,
+            19.0,
+            28,
+            16,
+            30
+          ],
+          "queue:QUERY": [
+            108,
+            0.06,
+            0.0,
+            0,
+            0,
+            6
+          ],
+          "stage:QUERY": [
+            108,
+            8.2,
+            5.0,
+            19,
+            3,
+            37
+          ],
+          "queue:INTENT": [
+            30,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:USER_INTENT": [
+            30,
+            4.73,
+            3.0,
+            3,
+            2,
+            67
+          ],
+          "stage:INTENT": [
+            30,
+            10.2,
+            7.0,
+            12,
+            6,
+            89
+          ],
+          "queue:RETRIEVAL": [
+            23,
+            0,
+            0,
+            0,
+            0,
+            0
+          ],
+          "retrieval:keyword": [
+            18,
+            8.89,
+            9.0,
+            16,
+            5,
+            16
+          ],
+          "model:EMBEDDING": [
+            23,
+            2.04,
+            2,
+            2,
+            2,
+            3
+          ],
+          "retrieval:vector": [
+            18,
+            12.61,
+            13.0,
+            18,
+            8,
+            18
+          ],
+          "stage:RETRIEVAL": [
+            23,
+            23.78,
+            25,
+            31,
+            12,
+            37
+          ],
+          "first:card": [
+            20,
+            119.95,
+            107.0,
+            135,
+            58,
+            421
+          ],
+          "terminal:all": [
+            32,
+            108.25,
+            107.0,
+            140,
+            53,
+            425
+          ],
+          "queue:GENERATION": [
+            4,
+            0,
+            0.0,
+            0,
+            0,
+            0
+          ],
+          "model:FAQ": [
+            4,
+            2.75,
+            3.0,
+            3,
+            2,
+            3
+          ],
+          "stage:GENERATION": [
+            4,
+            12,
+            10.0,
+            19,
+            9,
+            19
+          ]
+        },
+        "metrics": {
+          "意图准确率（排除歧义）": {
+            "numerator": 29,
+            "denominator": 29,
+            "value": 1.0
+          },
+          "商品 Recall@5（独立检索）": {
+            "value": 0.9167,
+            "cases": 12
+          },
+          "SKU Recall@5（独立检索）": {
+            "value": 0.75,
+            "cases": 4
+          },
+          "FAQ 目标命中率（独立检索）": {
+            "value": 1.0,
+            "cases": 4
+          },
+          "预算满足率（卡片含预算内 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "硬条件满足率（同一 SKU）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "有预算或库存约束的空卡片率": {
+            "numerator": 2,
+            "denominator": 5,
+            "value": 0.4
+          },
+          "有解样本误返回空卡片率": {
+            "numerator": 0,
+            "denominator": 12,
+            "value": 0.0
+          },
+          "无解样本正确空卡片率": {
+            "numerator": 5,
+            "denominator": 5,
+            "value": 1.0
+          },
+          "最终卡片属于可见候选的比例": {
+            "numerator": 12,
+            "denominator": 13,
+            "value": 0.9231
+          },
+          "订单归属与消息读取拦截": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "对话终态率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "对话完成率": {
+            "numerator": 30,
+            "denominator": 30,
+            "value": 1.0
+          },
+          "完成用例 P95 总耗时（毫秒）": {
+            "value": 229,
+            "cases": 30
+          },
+          "首正文事件 P95（毫秒）": {
+            "value": null,
+            "cases": 0
+          },
+          "首卡片事件 P95（毫秒）": {
+            "value": 137,
+            "cases": 25
+          },
+          "展示 SKU 事实与约束正确率": {
+            "numerator": 13,
+            "denominator": 13,
+            "value": 1.0
+          },
+          "输入 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          },
+          "输出 Token（已观测）": {
+            "value": null,
+            "cases": 0
+          }
+        },
+        "slowest": [
+          [
+            454,
+            "P01"
+          ],
+          [
+            229,
+            "P02"
+          ],
+          [
+            207,
+            "P13"
+          ]
+        ]
+      },
+      "metadata": {
+        "runId": "8497e0b",
+        "startedAt": "2026-12-29T12:43:56+08:00",
+        "mode": "mock",
+        "caseIds": [
+          "P01",
+          "P02",
+          "P03",
+          "P04",
+          "P05",
+          "P06",
+          "P07",
+          "P08",
+          "P09",
+          "P10",
+          "P11",
+          "P12",
+          "P13",
+          "P14",
+          "P15",
+          "P16",
+          "P17",
+          "F01",
+          "F02",
+          "F03",
+          "F04",
+          "F05",
+          "C01",
+          "O01",
+          "O02",
+          "O03",
+          "O04",
+          "O05",
+          "O06",
+          "O07"
+        ],
+        "suites": [
+          "retrieval",
+          "dialogue"
+        ],
+        "codeRevision": "3da510e6c4b5a38461ca0f3ebd2d6d7af7476b5f",
+        "mainSourceDiffSha256": "437db3e500df38558618410b3b2643fa768e4791c55429b9fd038bfd98304a4f",
+        "datasetVersion": "shopping-v1",
+        "datasetSha256": "f3e041d8b3aadbe7abe068af18106387cc3ff0a2689a15115399b879f0012092",
+        "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+        "chatModel": "step17-mock-chat",
+        "embeddingModel": "step17-mock-embedding",
+        "vectorIndex": "easymall-eval17-8497e0b",
+        "concurrency": 1,
+        "database": "easymall_test",
+        "vectorDimensions": 1024,
+        "modelMaxCalls": 135,
+        "modelMaxInputChars": 500000,
+        "modelMaxOutputReserve": 125000,
+        "modelMaxTokensPerChat": 2048,
+        "retries": 0,
+        "verifyDisplayedSkuFacts": true,
+        "faqCitations": true,
+        "retrievalMode": "hybrid",
+        "mavenExitCode": 0,
+        "finishedAt": "2026-12-29T12:44:22+08:00",
+        "providerRequests": 82,
+        "modelInputChars": 72899,
+        "modelOutputReserved": 69632,
+        "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76"
+      }
+    }
+  ]
+}

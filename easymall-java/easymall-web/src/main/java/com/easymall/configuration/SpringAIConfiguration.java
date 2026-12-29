@@ -77,6 +77,7 @@ public class SpringAIConfiguration {
                 .defaultOptions(OpenAiChatOptions.builder()
                         .extraBody(extraBody)
                         .internalToolExecutionEnabled(false)
+                        .streamUsage(limits.isStreamUsage())
                         .maxTokens(limits.getMaxOutputTokens())
                         .build())
                 .build();

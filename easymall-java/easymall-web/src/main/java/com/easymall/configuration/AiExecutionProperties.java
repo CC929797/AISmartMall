@@ -84,6 +84,8 @@ public class AiExecutionProperties {
      * ai.execution.model-retry-enabled=false。该选项不影响业务查询、整体截止时间和已输出正文的流。
      */
     private boolean modelRetryEnabled = true;
+    /** 兼容端点需支持 stream_options.include_usage 才能开启。 */
+    private boolean streamUsage;
     /**
      * 发送给 OpenAI 兼容模型的生成 Token 上限。
      */

@@ -111,22 +111,30 @@ public class AiStageRunner implements AutoCloseable {
             boolean totalFirst = remaining.compareTo(phaseLimit) <= 0;
             Duration budget = totalFirst ? remaining : phaseLimit;
             // 每次订阅单独维护状态。同一阶段重试时仍核验会话归属，但只发送一次进入阶段的通知。
+            // 阶段总耗时包含排队和阶段内重试，分析耗时时不要再把队列耗时加一遍。
+            long begin = System.nanoTime();
+            var trace = execution.trace();
             var started = new AtomicBoolean();
-            Flux<T> source = submit(execution, () -> {
-                // 实际轮到执行时再查数据库，覆盖排队期间发生的取消、超时或活动消息切换。
-                if (execution.stopped() || !conversations.isExecutionActive(message)) {
-                    return Mono.<T>empty();
-                }
-                // 状态查询期间还可能收到本地取消信号，因此进入实际操作前再检查一次。
-                if (execution.stopped()) {
-                    return Mono.<T>empty();
-                }
-                if (!remaining(message).isPositive()) {
-                    throw new DeadlineExceeded("EXECUTION_TIMEOUT");
-                }
-                if (started.compareAndSet(false, true)) execution.enter(phase.name());
-                // 执行阶段操作
-                return action.get();
+            Flux<T> source = Mono.defer(() -> {
+                // 重试会重新订阅并提交任务，所以每次进入队列都要单独取起点。
+                long queued = System.nanoTime();
+                return submit(execution, () -> {
+                    // 实际轮到执行时再查数据库，覆盖排队期间发生的取消、超时或活动消息切换。
+                    trace.span("queue", phase.name(), "entered", queued);
+                    if (execution.stopped() || !conversations.isExecutionActive(message)) {
+                        return Mono.<T>empty();
+                    }
+                    // 状态查询期间还可能收到本地取消信号，因此进入实际操作前再检查一次。
+                    if (execution.stopped()) {
+                        return Mono.<T>empty();
+                    }
+                    if (!remaining(message).isPositive()) {
+                        throw new DeadlineExceeded("EXECUTION_TIMEOUT");
+                    }
+                    if (started.compareAndSet(false, true)) execution.enter(phase.name());
+                    // 执行阶段操作
+                    return trace.scoped(action);
+                });
             }).flatMapMany(result -> result);
             if (retryable && limits.isModelRetryEnabled()) {
                 source = retryBeforeFirstResult(source, started, execution, message, phase, budget);
@@ -136,7 +144,11 @@ public class AiStageRunner implements AutoCloseable {
                     .timeout(budget,
                             Mono.error(new DeadlineExceeded(totalFirst ? "EXECUTION_TIMEOUT" : phase.name() + "_TIMEOUT")))
                     .onErrorMap(AiStageRunner::hasTransportTimeout,
-                            failure -> new DeadlineExceeded(phase.name() + "_TIMEOUT", failure));
+                            failure -> new DeadlineExceeded(phase.name() + "_TIMEOUT", failure))
+                    // Mono 正常结束但没有发出值时，回调参数为 null。例如消息已被取消，阶段直接返回空。
+                    .doOnSuccess(value -> trace.span("stage", phase.name(), value == null ? "empty" : "ok", begin))
+                    .doOnError(error -> trace.span("stage", phase.name(), error instanceof DeadlineExceeded ? "timeout" : "error", begin))
+                    .doOnCancel(() -> trace.span("stage", phase.name(), "cancel", begin));
         });
     }
 
@@ -160,6 +172,7 @@ public class AiStageRunner implements AutoCloseable {
                         return Flux.error(error);
                     }
                     // 仅记录异常类型和消息编号，便于区分握手断连与超时，不把原问题、模型响应或认证信息写入日志。
+                    execution.trace().decision("retry", phase.name());
                     log.warn("AI 首次请求异常，阶段内重试一次 messageId={} phase={} cause={}",
                             message.getMessageId(), phase, org.springframework.core.NestedExceptionUtils
                                     .getMostSpecificCause(error).getClass().getSimpleName());

@@ -45,6 +45,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.Resource;
 import lombok.extern.slf4j.Slf4j;
+import com.easymall.observation.AiTrace;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.messages.Message;
 import org.springframework.ai.chat.messages.UserMessage;
@@ -641,11 +642,16 @@ public class ChatComponent {
                 + "预算、库存、容量、长度、重量和上轮商品指代均不能填入 unsupportedSpec。"
                 + "询问商品规格的连续追问仍是 PRODUCT_SEARCH。禁止猜测未提供的属性。";
         // 调用AI大模型获取意图
-        String content = call("INTENT_MODEL_FAILED", () -> request().messages(withPrompt(history, prompt)).call().content());
+        String content = call("INTENT_MODEL_FAILED", () -> request(PromptTypeEnum.USER_INTENT).messages(withPrompt(history, prompt)).call().content());
         try {
-            return decodeIntent(content);
+            var decoded = decodeIntent(content);
+            AiTrace.current().decision("intent", decoded.intent().name());
+            return decoded;
         } catch (AnswerException exception) {
             if (followUp.usesHistory() || RequirementExtractor.isExplicitProductSearch(followUp.question())) {
+                // 如果使用了历史记录或明确是商品搜索，则使用本轮条件
+                // 链路追踪
+                AiTrace.current().decision("intent", "invalid_fallback");
                 log.warn("商品意图响应格式异常，已使用本轮条件 messageId={} code={}", message.getMessageId(), exception.code());
                 return new IntentResult(Intent.PRODUCT_SEARCH, null, null, null, null, null);
             }
@@ -825,6 +831,9 @@ public class ChatComponent {
                             if (result.cards().isEmpty() && recall.failure() != null) {
                                 throw new AnswerException("RETRIEVAL_FAILED", recall.failure());
                             }
+                            // 一路检索失败时，另一路仍可能返回可售商品。单独记录降级，便于发现被成功回答掩盖的故障。
+                            AiTrace.current().decision("hybrid", recall.failure() != null ? "degraded"
+                                    : result.cards().isEmpty() ? "empty" : "hit");
                             log.debug("混合导购 messageId={} keyword={} vector={} fused={} filtered={}", message.getMessageId(),
                                     result.keywordRanks(), result.vectorRanks(), result.fusedRanks(), result.filteredProducts());
                             // 返回商品回答
@@ -968,7 +977,7 @@ public class ChatComponent {
                 + "\n这些候选的价格和可售规格均已校验。仅选择用途和品类符合的商品。"
                 + "\n请仅输出 JSON 数组。每项只包含 productId 字符串，无匹配商品时输出空数组。";
         // 调用大模型进行商品选择
-        String content = call("PRODUCT_MODEL_FAILED", () -> request().user(prompt).call().content());
+        String content = call("PRODUCT_MODEL_FAILED", () -> request(PromptTypeEnum.PRODUCT_SEARCH).user(prompt).call().content());
         // 解析模型返回的 JSON 字符串，封装为 ProductCandidate 意图结果对象
         List<ProductCandidate> selected = parse(content, PRODUCT_CANDIDATES, "INVALID_PRODUCT_RESPONSE");
         // 校验选择结果
@@ -1066,12 +1075,17 @@ public class ChatComponent {
                             mcpReadClient.order(execution.requireCaller(message.getUserId(), message.getMessageId()),
                                     target.orderId()))
                     // 把最终的结果转换为卡片
+                    .doOnNext(result -> execution.trace().decision("order_tool", result.isPresent() ? "ok" : "not_found"))
+                    .doOnError(error -> execution.trace().decision("order_tool",
+                            error instanceof McpReadClient.ToolRejected ? "rejected" : "error"))
                     .map(result -> orderCards(result.stream().toList()))
                     .onErrorMap(failure -> new AnswerException("ORDER_LOOKUP_FAILED", failure)));
         }
         return stages.blocking(message, execution, Phase.QUERY, () -> call("ORDER_LOOKUP_FAILED", () -> {
             if (target.orderId() != null) {
-                return orderCards(mcpReadService.findOwnedOrder(message.getUserId(), target.orderId()).stream().toList());
+                var order = mcpReadService.findOwnedOrder(message.getUserId(), target.orderId());
+                AiTrace.current().decision("order_local", order.isPresent() ? "ok" : "not_found");
+                return orderCards(order.stream().toList());
             }
             return recentOrders(message.getUserId());
         }));
@@ -1168,7 +1182,7 @@ public class ChatComponent {
                     Map.of("question",question));
             // 过滤空事件，避免握手产生的空分片被当成第一段正文。保留空格和换行，防止破坏正文排版。
             return AiStreamCancellation.closeConnectionOnCancel(call("CHAT_MODEL_FAILED",
-                            () -> request().messages(withPrompt(history,prompt)).stream().content()))
+                            () -> request(PromptTypeEnum.CHAT).messages(withPrompt(history,prompt)).stream().content()))
                     .filter(chunk -> !chunk.isEmpty())
                     .switchIfEmpty(Flux.error(new AnswerException("EMPTY_CHAT_RESPONSE", null)));
         }, chunks -> streamReply(chunks, sendChunk));
@@ -1201,6 +1215,7 @@ public class ChatComponent {
                     return stages.modelRead(message,execution,Phase.GENERATION,() -> {
                         // 获取当前的 FAQ 模板
                         var template = promptVersionService.current(PromptTypeEnum.FAQ);
+                        AiTrace.current().prompt("FAQ", template.version());
                         // 将问题和知识填入提示词，构建FAQ提示词
                         // 兼容历史模板中的三字段示例，避免把逐字复制整篇政策的工作交给模型。
                         String prompt = PromptTemplateRenderer.render(PromptTypeEnum.FAQ,
@@ -1210,11 +1225,13 @@ public class ChatComponent {
                         // 不改动数据库里的版本、正文或摘要。即使模型仍返回 answer，也必须经过逐字校验。
                         String response = call("CHAT_MODEL_FAILED",() -> chatClient.prompt()
                                 .system(FaqAnswerService.SELECTION_RULES)
+                                .advisors(new LoggerAdvisor(modelLogSummary, "FAQ"))
                                 .user(prompt).call().content());
                         // 校验 AI 回答及引用来源
                         var verified = faqAnswerService.verify(evidence,response,template);
                         // 如果校验结果为 null，则返回未知答案
                         if (verified == null) {
+                            AiTrace.current().decision("faq", "unverified");
                             return Answer.chat(FaqAnswerService.UNKNOWN);
                         }
                         // 封装为卡片格式
@@ -1343,20 +1360,23 @@ public class ChatComponent {
      */
     private String getPromptTemplate(PromptTypeEnum type) {
         // 由生效指针确定版本。清理 Redis 不会撤销已发布的模板。
-        return promptVersionService.current(type).content();
+        var snapshot = promptVersionService.current(type);
+        // 记录本次实际使用的快照版本，避免管理员切换模板后，排查时误用最新版本。
+        AiTrace.current().prompt(type.name(), snapshot.version());
+        return snapshot.content();
     }
 
     /**
      * 获取模型请求参数，并配置系统提示词
      * @return 模型请求参数
      */
-    private ChatClient.ChatClientRequestSpec request() {
+    private ChatClient.ChatClientRequestSpec request(PromptTypeEnum operation) {
         String systemPrompt = getPromptTemplate(PromptTypeEnum.GLOBAL)
                 // 将订单操作与售后规则分开，避免全局提示词把所有包含“退款”的政策问题引向订单页。
                 + "\n聊天只提供查询与操作指引。办理退款、取消订单、确认收货、评价和查看本人物流时引导至我的订单。"
                 + "退换期限、退款条件等政策咨询应查询商城规则。历史记录用于理解对话。"
                 + "当前价格、库存和订单状态以本次业务查询结果为准。";
-        return chatClient.prompt().system(systemPrompt).advisors(new LoggerAdvisor(modelLogSummary));
+        return chatClient.prompt().system(systemPrompt).advisors(new LoggerAdvisor(modelLogSummary, operation.name()));
     }
 
     /**

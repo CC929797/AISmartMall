@@ -32,6 +32,7 @@ class AiActionMySqlIT {
     private final String owner = "T" + UUID.randomUUID().toString().substring(0, 12);
     private final String conversation = UUID.randomUUID().toString();
     private int message;
+    private final String trace = UUID.randomUUID().toString();
     private final Probe probe = new Probe();
     private final ActionSnapshot snapshot = new ActionSnapshot("v1", List.of(
             new ActionSnapshot.Item("A1", "A1_1", "测试鱼竿", "3.6米", 1, new BigDecimal("18.16"))),
@@ -77,7 +78,7 @@ class AiActionMySqlIT {
         factory.setMapperLocations(new ClassPathResource("com/easymall/mappers/AiActionMapper.xml"));
         mapper = new SqlSessionTemplate(factory.getObject()).getMapper(AiActionMapper.class);
         service = workflow();
-        db.jdbc.update("INSERT INTO agent_message(user_id,conversation_id,send_time,user_message) VALUES(?,?,NOW(),'动作流程测试')", owner, conversation);
+        db.jdbc.update("INSERT INTO agent_message(user_id,conversation_id,trace_id,send_time,user_message) VALUES(?,?,?,NOW(),'动作流程测试')", owner, conversation, trace);
         message = db.jdbc.queryForObject("SELECT message_id FROM agent_message WHERE conversation_id=?", Integer.class, conversation);
     }
 
@@ -91,6 +92,11 @@ class AiActionMySqlIT {
 
     private String proposal() {
         return service.create(owner, conversation, message, probe.type(), "A1", snapshot).actionId();
+    }
+
+    @Test void traceLookupIsBoundToTheOriginalMessageOwner() {
+        assertThat(mapper.traceId(owner, message)).isEqualTo(trace);
+        assertThat(mapper.traceId("other", message)).isNull();
     }
 
     @Test void retriesAndOtherUsersCannotReplaceOrExecuteProposal() {

@@ -27,6 +27,18 @@ ROOT = EVALS.parent
 DATASET = EVALS / 'datasets/shopping-v1.jsonl'
 FIXTURE = EVALS / 'fixtures/catalog-v1.json'
 RELAY_PORT = 18771
+# 固定用例、模式和判定口径。变更集合时必须升级版本，不能按结果剔除失败样本。
+SMOKE_V1 = ('P01', 'P04', 'P07', 'P11', 'P14', 'P16', 'F01', 'F05', 'C01', 'O01', 'O04', 'O06')
+
+
+def smoke_passed(output):
+    report = json.loads((output / 'results.json').read_text(encoding='utf-8'))
+    rows = report['cases']
+    # 只看已有样本的通过率会漏掉整条缺失的用例，因此还要核对完整对话的编号集合。
+    return (all(row['result'] == '通过' for row in rows)
+            and {row['caseId'] for row in rows if row['lane'] == 'dialogue'} == set(SMOKE_V1)
+            and (output / 'prompt-versions.json').is_file())
+
 
 
 def digest(path):
@@ -317,7 +329,9 @@ def run(args, cases):
             'concurrency': 1, 'database': 'easymall_test', 'vectorDimensions': 1024, 'modelMaxCalls': args.max_calls,
             'modelMaxInputChars': args.max_input_chars, 'modelMaxOutputReserve': args.max_output_reserve,
             'modelMaxTokensPerChat': args.max_tokens_per_chat, 'retries': 0, 'verifyDisplayedSkuFacts': True, 'faqCitations': True}
-    print('Step 17 output:', output, flush=True)
+    if args.smoke:
+        meta['smoke'] = 'step24-v1'
+    print('Evaluation output:', output, flush=True)
     relay = Relay(config, args, output, cases)
     command = [args.maven, '-B', '-ntp', '-Dfile.encoding=UTF-8', '-pl', 'easymall-web', '-am', '-Dtest=Step17EvaluationTest',
                '-Dsurefire.failIfNoSpecifiedTests=false', '-Deval17.enabled=true', '-Dspring.profiles.active=baseline',
@@ -349,7 +363,11 @@ def run(args, cases):
     meta['promptTemplatesSha256'] = digest(prompts) if prompts.exists() else None
     (output / 'run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     evaluate(output, DATASET, FIXTURE)
-    print('Step 17 report:', output / 'report.md', flush=True)
+    print('Evaluation report:', output / 'report.md', flush=True)
+    # Maven 成功只说明评测程序跑完。业务断言失败时另返回非零退出码，便于自动化流程拦截。
+    if args.smoke and not code and not smoke_passed(output):
+        print('Smoke regression failed. See results.json for failures or missing samples.')
+        return 2
     return code
 
 
@@ -367,7 +385,13 @@ def main():
     parser.add_argument('--maven', default=shutil.which('mvn'))
     parser.add_argument('--maven-repo', type=Path)
     parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--smoke', action='store_true', help='步骤 24 固定回归，未通过或缺样本时返回非零')
     args = parser.parse_args()
+    if args.smoke:
+        if args.cases is not None or args.suites != ['retrieval', 'dialogue'] or args.retrieval_mode == 'vector':
+            parser.error('--smoke 固定用例、双套件和 hybrid 模式')
+        args.cases = list(SMOKE_V1)
+        args.retrieval_mode = 'hybrid'
     cases = {item['id']: item for item in read_jsonl(DATASET)}
     args.cases = args.cases or list(cases)
     if set(args.cases) - cases.keys():

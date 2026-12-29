@@ -23,6 +23,7 @@ import com.easymall.mappers.SearchSyncMapper;
 import com.easymall.sync.SearchSyncService;
 import com.easymall.sync.SearchSyncState;
 import jakarta.annotation.Resource;
+import com.easymall.observation.AiTrace;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.beans.factory.annotation.Value;
@@ -266,6 +267,21 @@ public class RagDataTask {
      * @return 校验通过的文档，保留原始召回顺序
      */
     public List<Document> visibleDocuments(List<Document> candidates, RagDataTypeEnum type) {
+        // 过滤 ES 召回的文档，决定哪些内容可以交给模型。
+        var visible = filterDocuments(candidates, type);
+        // 记录 ES 召回的文档数量和过滤后的文档数量
+        AiTrace.current().index(type.name(), candidates == null ? 0 : candidates.size(), visible,
+                doc -> key(doc, type == RagDataTypeEnum.PRODUCT), doc -> doc.getMetadata().get(SYNC_VERSION));
+        return visible;
+    }
+
+    /**
+     * 过滤 ES 召回的文档，决定哪些内容可以交给模型。
+     * @param candidates ES 召回的文档列表
+     * @param type 文档类型
+     * @return 过滤后的文档列表
+     */
+    private List<Document> filterDocuments(List<Document> candidates, RagDataTypeEnum type) {
         if (candidates == null || candidates.isEmpty()) {
             return List.of();
         }
