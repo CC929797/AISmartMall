@@ -235,16 +235,23 @@ class PaymentLifecycleMySqlIT {
         fixture.service.payOrderSuccess(confirmed);
         var before = fixture.db.jdbc.queryForObject("select task_id from business_task where task_type='ORDER_PAID' and biz_key=?",
                 String.class, order.getPayOrderId());
-        // 真实 MySQL 验证任务退避。只领取本测试记录，其他用例的事件保留原样。
-        fixture.db.jdbc.update("update business_task set next_run_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY where task_id=?", before);
-        BusinessTask first = fixture.db.service.claimBatch(Set.of("ORDER_PAID"), 1, 10).getFirst();
-        assertThat(first.getTaskId()).isEqualTo(before);
-        assertThat(fixture.db.service.defer(first)).isTrue();
-        assertThat(fixture.db.service.findById(before).getAttempts()).isZero();
-        fixture.db.jdbc.update("update business_task set next_run_at=UTC_TIMESTAMP(6) - INTERVAL 1 DAY where task_id=?", before);
-        BusinessTask retry = fixture.db.service.claimBatch(Set.of("ORDER_PAID"), 1, 10).getFirst();
-        assertThat(retry.getTaskId()).isEqualTo(before);
-        assertThat(fixture.db.service.succeed(retry)).isTrue();
+        // 先确认支付事务写入的真实事件，再隔离本条合成任务的领取范围。
+        // 只把到期时间提前一天仍可能抢到历史订单，故复用夹具的独立任务类型。
+        String type = fixture.db.uniqueType();
+        assertThat(fixture.db.jdbc.update("update business_task set task_type=?, next_run_at=UTC_TIMESTAMP(6) "
+                + "where task_id=? and task_type='ORDER_PAID' and biz_key=?", type, before, order.getPayOrderId())).isOne();
+        try {
+            BusinessTask first = fixture.db.service.claimBatch(Set.of(type), 1, 10).getFirst();
+            assertThat(first.getTaskId()).isEqualTo(before);
+            assertThat(fixture.db.service.defer(first)).isTrue();
+            assertThat(fixture.db.service.findById(before).getAttempts()).isZero();
+            fixture.db.jdbc.update("update business_task set next_run_at=UTC_TIMESTAMP(6) where task_id=?", before);
+            BusinessTask retry = fixture.db.service.claimBatch(Set.of(type), 1, 10).getFirst();
+            assertThat(retry.getTaskId()).isEqualTo(before);
+            assertThat(fixture.db.service.succeed(retry)).isTrue();
+        } finally {
+            fixture.db.jdbc.update("update business_task set task_type='ORDER_PAID' where task_id=? and task_type=?", before, type);
+        }
         assertThat(fixture.eventCount("ORDER_PAID", order.getPayOrderId())).isEqualTo(1);
     }
 

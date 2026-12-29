@@ -1,0 +1,223 @@
+{
+  "date": "2026-12-29",
+  "mode": "local",
+  "realProvider": false,
+  "java": [
+    {
+      "mode": "regular",
+      "totals": {
+        "tests": 927,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 1,
+        "passed": 926
+      },
+      "modules": {
+        "easymall-admin": {
+          "tests": 35,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 35
+        },
+        "easymall-common": {
+          "tests": 389,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 389
+        },
+        "easymall-mcp": {
+          "tests": 13,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 13
+        },
+        "easymall-web": {
+          "tests": 490,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 1,
+          "passed": 489
+        }
+      },
+      "missing": [],
+      "emptyModules": [],
+      "mavenExit": 0
+    },
+    {
+      "mode": "integration",
+      "totals": {
+        "tests": 129,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "passed": 129
+      },
+      "modules": {
+        "easymall-admin": {
+          "tests": 1,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 1
+        },
+        "easymall-common": {
+          "tests": 111,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 111
+        },
+        "easymall-mcp": {
+          "tests": 10,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 10
+        },
+        "easymall-web": {
+          "tests": 7,
+          "failures": 0,
+          "errors": 0,
+          "skipped": 0,
+          "passed": 7
+        }
+      },
+      "missing": [],
+      "emptyModules": [],
+      "mavenExit": 0
+    }
+  ],
+  "python": {
+    "passed": 6
+  },
+  "frontend": {
+    "node": {
+      "tests": 145,
+      "pass": 145,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    },
+    "chrome": {
+      "tests": 2,
+      "pass": 2,
+      "fail": 0,
+      "cancelled": 0,
+      "skipped": 0,
+      "todo": 0
+    }
+  },
+  "step24Mock": {
+    "run": "d531d7b",
+    "retrieval": {
+      "tests": 7,
+      "passed": 7
+    },
+    "dialogue": {
+      "tests": 12,
+      "passed": 12
+    }
+  },
+  "jsBytes": {
+    "before": {
+      "web": {
+        "initial": {
+          "bytes": 1163622,
+          "gzip": 391168
+        },
+        "largest": {
+          "name": "MarkdownView",
+          "bytes": 1689334,
+          "gzip": 560184
+        },
+        "routes": {
+          "views/agent/Agent.vue": {
+            "bytes": 1736031,
+            "gzip": 577527
+          },
+          "views/product/ProductDetail.vue": {
+            "bytes": 1797234,
+            "gzip": 600371
+          }
+        }
+      },
+      "admin": {
+        "initial": {
+          "bytes": 1162673,
+          "gzip": 390508
+        },
+        "largest": {
+          "name": "EditorMarkdown",
+          "bytes": 2112524,
+          "gzip": 711067
+        },
+        "routes": {
+          "views/home/Home.vue": {
+            "bytes": 1148106,
+            "gzip": 382417
+          },
+          "views/product/edit/ProductEdit.vue": {
+            "bytes": 2134747,
+            "gzip": 719351
+          },
+          "views/setting/Rag.vue": {
+            "bytes": 2119738,
+            "gzip": 713937
+          }
+        }
+      }
+    },
+    "after": {
+      "web": {
+        "initial": {
+          "bytes": 630824,
+          "gzip": 222539
+        },
+        "largest": {
+          "name": "MarkdownView",
+          "bytes": 1689366,
+          "gzip": 560195
+        },
+        "routes": {
+          "views/agent/Agent.vue": {
+            "bytes": 46942,
+            "gzip": 17475
+          },
+          "views/product/ProductDetail.vue": {
+            "bytes": 108813,
+            "gzip": 40672
+          }
+        }
+      },
+      "admin": {
+        "initial": {
+          "bytes": 836718,
+          "gzip": 285682
+        },
+        "largest": {
+          "name": "EditorMarkdown",
+          "bytes": 2112617,
+          "gzip": 711115
+        },
+        "routes": {
+          "views/home/Home.vue": {
+            "bytes": 537582,
+            "gzip": 182464
+          },
+          "views/product/edit/ProductEdit.vue": {
+            "bytes": 22449,
+            "gzip": 8404
+          },
+          "views/setting/Rag.vue": {
+            "bytes": 7460,
+            "gzip": 2999
+          }
+        }
+      }
+    }
+  }
+}

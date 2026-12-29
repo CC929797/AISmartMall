@@ -17,16 +17,13 @@ import com.easymall.configuration.AiExecutionProperties;
 import com.easymall.configuration.AiStreamCancellation;
 import com.easymall.configuration.ShoppingSearchProperties;
 import com.easymall.configuration.ShoppingSearchProperties.RetrievalMode;
-import com.easymall.entity.constants.Constants;
+import com.easymall.service.order.RecentOrderService;
 import com.easymall.entity.dto.OrderToolTarget;
 import com.easymall.entity.dto.ToolResult;
-import com.easymall.entity.enums.DateTimePatternEnum;
-import com.easymall.entity.enums.OrderStatusEnum;
 import com.easymall.entity.enums.PromptTypeEnum;
 import com.easymall.entity.enums.RagDataTypeEnum;
 import com.easymall.entity.enums.UserIntentEnum;
 import com.easymall.entity.po.AgentMessage;
-import com.easymall.entity.query.OrderInfoQuery;
 import com.easymall.mcp.McpReadClient;
 import com.easymall.mcp.ReadModels.OrderSummary;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +32,6 @@ import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.ProductFactService.ProductMatch;
 import com.easymall.service.ProductFactService.RecommendationResult;
 import com.easymall.task.RagDataTask;
-import com.easymall.utils.DateUtil;
 import com.easymall.utils.JsonUtils;
 import com.fasterxml.jackson.annotation.JsonCreator;
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -61,7 +57,6 @@ import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -135,7 +130,7 @@ public class ChatComponent {
     @Resource
     private ShoppingSearchProperties shoppingSearchProperties;
     @Resource
-    private OrderInfoService orderInfoService;
+    private RecentOrderService recentOrderService;
     @Resource
     private McpReadService mcpReadService;
     // 仅在显式启用远程客户端时存在。是否启用由服务配置决定，模型无权选择调用路径。
@@ -1087,27 +1082,9 @@ public class ChatComponent {
                 AiTrace.current().decision("order_local", order.isPresent() ? "ok" : "not_found");
                 return orderCards(order.stream().toList());
             }
-            return recentOrders(message.getUserId());
+            // 如果没有指定订单号，则返回最近的订单列表
+            return orderCards(recentOrderService.findOwned(message.getUserId()));
         }));
-    }
-
-    /**
-     * 通用 Mapper 的 userId 条件是可选的，调用前拒绝空身份，返回后再核对每条归属。
-     * */
-    private Answer recentOrders(String owner) {
-        // 拒绝空身份,检查消息归属
-        if (owner == null || owner.isBlank()) {
-            throw new SecurityException("缺少订单归属");
-        }
-        OrderInfoQuery query = new OrderInfoQuery();
-        query.setOrderTimeStart(DateUtil.getBeforeDay(Constants.LATEST_ORDER_DAYS, DateTimePatternEnum.YYYY_MM_DD.getPattern()));
-        query.setOrderTimeEnd(DateUtil.format(new Date(), DateTimePatternEnum.YYYY_MM_DD.getPattern()));
-        query.setUserId(owner);
-        query.setOrderBy("o.order_time desc");
-        query.setQueryItems(true);
-        query.setExecuteOrderStatusList(new Integer[]{OrderStatusEnum.DELETE.getStatus()});
-        return orderCards(orderInfoService.findListByParam(query).stream()
-                .filter(order -> owner.equals(order.getUserId())).map(OrderSummary::from).toList());
     }
 
     /**

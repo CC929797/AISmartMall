@@ -34,7 +34,7 @@ public record RequirementPatch(Mode mode, ShoppingRequirement values, Set<String
 
     /** 导购查询已去掉指代前缀。用上一轮品类帮助独立的 XL、颜色等短句解析成规格。 */
     public static RequirementPatch read(String input, Query previous) {
-        String text = normalized(input).replaceFirst("[。！!？?]+$", "");
+        String text = RequirementExtractor.specificationWithoutReference(normalized(input)).replaceFirst("[。！!？?]+$", "");
         var remove = REMOVE.matcher(text);
         var removed = new LinkedHashSet<String>();
         while (remove.find()) {

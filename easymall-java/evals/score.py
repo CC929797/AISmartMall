@@ -43,7 +43,7 @@ def recall(expected, observed, limit):
     return len(set(expected).intersection(observed[:limit])) / len(expected)
 
 
-def evaluate(output, dataset_path, fixture_path):
+def evaluate(output, dataset_path, fixture_path, *, variant=None):
     output = Path(output)
     meta = json.loads((output / 'run.json').read_text(encoding='utf-8'))
     cases = {item['id']: item for item in read_jsonl(dataset_path) if item['id'] in meta['caseIds']}
@@ -67,6 +67,27 @@ def evaluate(output, dataset_path, fixture_path):
     model_by_turn = defaultdict(list)
     for item in model:
         model_by_turn[item.get('caseId'), item.get('lane'), item.get('turn')].append(item)
+    if variant:
+        # 只切换要判定的记录。复用旧版逐条断言，但不改写步骤 17/19/24 的报告和样本。
+        retrieval = variant in ('vector', 'hybrid')
+        meta['suites'] = ['retrieval' if retrieval else 'dialogue']
+        if retrieval:
+            cases = {k:v for k,v in cases.items() if len(v['turns']) == 1 and
+                     ('relevantProducts' in v or (variant == 'hybrid' and 'faq' in v))}
+            if variant == 'vector':
+                for key in cases:
+                    record = by_case.get((key, 'retrieval'))
+                    if record and not record.get('runnerError'):
+                        if 'vectorRanking' not in record:
+                            record['runnerError'] = '缺少配对向量排名'
+                        else:
+                            record['rankings'] = [record['vectorRanking']]
+        elif variant == 'text':
+            cases = {k:v for k,v in cases.items() if len(v['turns']) > 1}
+            by_case = {(k,'dialogue'):v for (k,lane),v in by_case.items() if lane == 'text'}
+            for key, case in cases.items():
+                i = len(case['turns']) - 1
+                model_by_turn[key,'dialogue',i] = model_by_turn[key,'text',i]
     rollup = Counter()
     scores = defaultdict(list)
     rows = []
@@ -308,6 +329,8 @@ def evaluate(output, dataset_path, fixture_path):
         metrics[('输入' if name == 'input' else '输出') + ' Token（已观测）'] = {'value': sum(known) if known else None, 'cases': len(known)}
     summary = {lane: dict(Counter(row['result'] for row in rows if row['lane'] == lane)) for lane in meta['suites']}
     result = {'summary': summary, 'metrics': metrics, 'cases': rows}
+    if variant:
+        return result
     (output / 'results.json').write_text(json.dumps(result, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
     strategy = meta.get('retrievalMode')
     title = f'# 步骤 19 商品召回对照评测（{strategy}）' if strategy else '# 步骤 17 AI 基线评测'

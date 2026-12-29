@@ -43,12 +43,12 @@ public final class RequirementExtractor {
     private static final Pattern INVALID_NEGATIVE = Pattern.compile("(?:预算(?:为|是)?|价格|" + BEFORE + ")\\s*[:：]?\\s*-\\s*\\d");
     private static final Pattern UNREAD_BUDGET = Pattern.compile("预算(?:上限|为|是)?\\s*[:：]?\\s*[负零一二两三四五六七八九十百千万元]|[零一二两三四五六七八九十百千万]+元\\s*(?:" + AFTER + ")");
     // 提取库存条件和清理检索问句共用这组库存词。「有货」前的断言避免把「没有货」识别成肯定表达。
-    private static final String STOCK_TERMS = "(?<!没)有货|现货|在库|库存\\s*(?:大于\\s*0|充足)";
+    private static final String STOCK_TERMS = "(?<!没)(?:有货|有库存)|现货|在库|库存\\s*(?:大于\\s*0|充足)";
     private static final Pattern STOCK = Pattern.compile(STOCK_TERMS);
     // 清理时连同「当前」「必须」、尾部的「的」或分隔符一起去掉。例如「有货的牛肉」会留下「牛肉」。
     private static final Pattern STOCK_QUALIFIER = Pattern.compile("(?:当前|现在|必须)?\\s*(?:" + STOCK_TERMS + ")\\s*(?:的|[、，,])?");
     // 「现货都行」等表达也会命中库存词，优先尊重用户放宽库存条件的意思。
-    private static final Pattern OPTIONAL_STOCK = Pattern.compile("不要求(?:有货|现货)|(?:有货|现货)都行|有货没货都|缺货也(?:行|可以)");
+    private static final Pattern OPTIONAL_STOCK = Pattern.compile("(?:不要求|不必|无需)(?:有货|有库存|现货)|(?:有货|有库存|现货)都行|有货没货都|有无库存都|(?:没有库存|缺货)也(?:行|可以)");
     private static final Pattern SAME_TARGET = Pattern.compile("还是(?:刚才|上[一轮次]|原来)?(?:那款|这款|同款)|(?:刚才|原来|上[一轮次])(?:那款|这款)|同一款");
     private static final String PRICE_REACTION = "太贵了?|(?:再)?便宜(?:一点|点)|再便宜";
     private static final String CHANGE_ACTION = "想换成|换成|换一[台件条支款个套双]?|改成";
@@ -62,6 +62,9 @@ public final class RequirementExtractor {
     private static final Pattern TECH_PURPOSE = Pattern.compile("(?:适合|用于|用来)?(?:写|开发)\\s*([a-z][a-z+#.]{1,15})|([a-z][a-z+#.]{1,15})\\s*(?:开发|编程|代码)");
     private static final Pattern QUANTITY = Pattern.compile("(?<![a-z0-9.])(\\d{1,7}(?:\\.\\d{1,3})?)\\s*(tb|gb|mb|千克|公斤|kg|克|g|毫米|mm|厘米|cm|米|m)(?![a-z0-9])");
     private static final Pattern DIMENSION_LABEL = Pattern.compile("(?:运行内存|内存|ram|硬盘|存储(?:容量)?|rom|ssd|重量|长度)");
+    // 只接受完整的规格追问。不能让「明星同款耳机」「这款16GB内存条适合哪台电脑」绑定上次的商品。
+    private static final Pattern SAME_SPEC = Pattern.compile("^(?:就)?(?:这款|同款)[\\s,、]*(?:有|换成|改成)?\\s*"
+            + "(?<spec>" + QUANTITY.pattern() + "\\s*" + DIMENSION_LABEL.pattern() + "?)(?:的)?(?:吗)?[。!?]*$");
     private static final Pattern BEFORE_QUANTITY = Pattern.compile("(" + BEFORE + ")\\s*$");
     private static final Pattern AFTER_QUANTITY = Pattern.compile("^\\s*(" + AFTER + ")");
     private static final Pattern EXPLICIT_SHOE_SIZE = Pattern.compile("(?:鞋码|尺码)\\s*(?:为|是)?\\s*[:：]?\\s*(\\d{1,3}(?:\\.\\d+)?)\\s*码");
@@ -733,7 +736,14 @@ public final class RequirementExtractor {
      */
     public static boolean refersToSameProduct(String input) {
         String text = normalized(input);
-        return SAME_TARGET.matcher(text).find() && !NON_SHOPPING_SUBJECT.matcher(text).find();
+        return (SAME_TARGET.matcher(text).find() || SAME_SPEC.matcher(text).matches())
+                && !NON_SHOPPING_SUBJECT.matcher(text).find();
+    }
+
+    /** 同款换成 32GB 时只把规格交给条件解析器，避免把「同款」误当成要赋值的属性名。 */
+    static String specificationWithoutReference(String text) {
+        var match = SAME_SPEC.matcher(normalized(text));
+        return match.matches() ? match.group("spec").strip() : text;
     }
 
     /**
@@ -782,7 +792,7 @@ public final class RequirementExtractor {
      * @return 回答内容
      */
     static String answerTargetQuestion(String target, String pendingQuestion) {
-        String pending = SAME_TARGET.matcher(pendingQuestion).replaceAll("").strip();
+        String pending = SAME_TARGET.matcher(specificationWithoutReference(pendingQuestion)).replaceAll("").strip();
         return normalized(pending).startsWith(target) ? pending : target + "，" + pending;
     }
 

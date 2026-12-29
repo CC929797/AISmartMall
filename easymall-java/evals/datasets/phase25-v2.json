@@ -1,0 +1,18 @@
+{
+  "version": "phase25-v2",
+  "reason": "保留步骤17的30条为调参集，新增108条未参与调参的固定验收问句。多轮仅按顺序执行，不作为单轮检索。",
+  "files": {
+    "tune": {
+      "path": "datasets/shopping-v1.jsonl",
+      "sha256": "f3e041d8b3aadbe7abe068af18106387cc3ff0a2689a15115399b879f0012092"
+    },
+    "test": {
+      "path": "datasets/shopping-v2-test.jsonl",
+      "sha256": "8221d4aa7c301c1ca7eb0b0adf95b79eb5a33e2f6b6f2681e7758f8a11fcbf7d"
+    },
+    "fixture": {
+      "path": "fixtures/catalog-v1.json",
+      "sha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6"
+    }
+  }
+}

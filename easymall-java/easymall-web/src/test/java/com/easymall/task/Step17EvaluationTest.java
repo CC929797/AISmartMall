@@ -2,6 +2,9 @@ package com.easymall.task;
 
 import com.easymall.EasyMallWebApplication;
 import com.easymall.component.ChatComponent;
+import com.easymall.component.AiHistoryContext;
+import com.easymall.service.McpReadService;
+import com.easymall.service.ProductFactService;
 import com.easymall.component.shopping.RequirementExtractor;
 import com.easymall.component.shopping.ShoppingFollowUp;
 import com.easymall.entity.dto.MessageSendDTO;
@@ -81,13 +84,24 @@ class Step17EvaluationTest {
     @Autowired private VectorStore vectors;
     @Autowired private ChatComponent chat;
     @Autowired private com.easymall.service.PromptVersionService promptVersions;
-    @Autowired private AiConversationService conversations;
+    // 对照开关仅存在于隔离测试上下文。文本组保留原有的历史文本，不向业务层提供结构化引用。
+    private static final String SPLIT = System.getProperty("eval25.split", "");
+    private static final boolean PAIRED = !SPLIT.isEmpty();
+    private volatile boolean textOnly;
+    @MockitoSpyBean private AiConversationService conversations;
+    @MockitoSpyBean private AiHistoryContext history;
+    @MockitoSpyBean private McpReadService reads;
+    @MockitoSpyBean private ProductFactService facts;
+    private final List<Map<String,Object>> tools = new CopyOnWriteArrayList<>();
+    private final List<SkuKey> verified = new CopyOnWriteArrayList<>();
     @Autowired private AiExecutionService execution;
     @MockitoSpyBean private RagDataTask rag;
     @MockitoSpyBean private ProductInfoService productInfo;
     @MockitoSpyBean private ProductSearchService productSearch;
     @MockitoSpyBean private MessageHandler4Redis transport;
     @MockitoBean(name = "searchSyncWorker") private BusinessTaskWorker unrelatedSyncWorker;
+    // 评测只需要合成订单快照，不消费隔离库中其他测试遗留的履约任务。
+    @MockitoBean(name = "paidOrderWorker") private BusinessTaskWorker unrelatedPaidWorker;
     @MockitoBean private PayOrderTask paymentScheduler;
     @MockitoBean private RefundReconciliationTask refundScheduler;
 
@@ -132,6 +146,12 @@ class Step17EvaluationTest {
         props.add("spring.ai.retry.max-attempts", () -> "1");
         props.add("ai.shopping.retrieval-mode", () -> "hybrid".equals(COMPARISON_MODE) ? "hybrid" : "vector");
         props.add("ai.shopping.keyword-index", () -> KEYWORD_INDEX);
+        if (PAIRED) {
+            assertTrue(List.of("test", "tune").contains(SPLIT));
+            assertEquals("hybrid", COMPARISON_MODE);
+            props.add("ai.action.enabled", () -> "false");
+            props.add("ai.mcp.read-client.enabled", () -> "false");
+        }
         props.add("ws.port", () -> "18781");
         props.add("project.folder", () -> OUTPUT.resolve("files").toString().replace('\\', '/') + "/");
         props.add("project.auto-checkpay", () -> "false");
@@ -162,17 +182,31 @@ class Step17EvaluationTest {
         List<String> ids = List.of(System.getProperty("eval17.cases", "").split(","));
         List<String> modes = List.of(System.getProperty("eval17.suites", "retrieval,dialogue").split(","));
         try (BufferedWriter report = Files.newBufferedWriter(OUTPUT.resolve("actual.jsonl"))) {
-            for (String line : Files.readAllLines(EVALS.resolve("datasets/shopping-v1.jsonl"))) {
+            for (String line : Files.readAllLines(EVALS.resolve("test".equals(SPLIT) ? "datasets/shopping-v2-test.jsonl" : "datasets/shopping-v1.jsonl"))) {
                 if (line.isBlank()) continue;
                 JsonNode item = JSON.readTree(line);
                 String id = item.path("id").asText();
                 if (!ids.contains("") && !ids.contains(id)) continue;
                 System.out.println("Step17 " + id + " " + item.path("group").asText());
-                if (modes.contains("retrieval") && (item.has("relevantProducts") || item.has("faq"))) {
+                boolean multi = item.path("turns").size() > 1;
+                if ((!PAIRED || !multi) && modes.contains("retrieval") && (item.has("relevantProducts") || item.has("faq"))) {
                     runCase(report, id, "retrieval", row -> testRetrieval(item, row));
                 }
                 if (modes.contains("dialogue")) {
-                    runCase(report, id, "dialogue", row -> testDialogue(item, row));
+                    if (PAIRED && multi) {
+                        // 两组分别创建新会话，执行完整的前置轮次。交替先后顺序，减少固定顺序的预热影响。
+                        boolean textFirst = id.hashCode() % 2 == 0;
+                        for (boolean plain : new boolean[]{textFirst, !textFirst}) {
+                            textOnly = plain;
+                            try {
+                                runCase(report, id, plain ? "text" : "dialogue", row -> testDialogue(item, row));
+                            } finally {
+                                textOnly = false;
+                            }
+                        }
+                    } else {
+                        runCase(report, id, "dialogue", row -> testDialogue(item, row));
+                    }
                 }
             }
         }
@@ -287,6 +321,30 @@ class Step17EvaluationTest {
     }
 
     private void addObservers() {
+        if (PAIRED) {
+            doAnswer(call -> textOnly ? null : call.callRealMethod()).when(conversations).loadShoppingState(any());
+            doAnswer(call -> {
+                var loaded = (AiHistoryContext.History) call.callRealMethod();
+                return textOnly ? new AiHistoryContext.History(loaded.modelMessages(), null, null) : loaded;
+            }).when(history).load(any());
+            doAnswer(call -> {
+                String user = call.getArgument(0);
+                String target = call.getArgument(1);
+                tools.add(Map.of("name", "findOwnedOrder", "callerMatches", owner("a").equals(user),
+                        "target", orders.entrySet().stream().filter(e -> e.getValue().equals(target))
+                                .map(Map.Entry::getKey).findFirst().orElse("unknown")));
+                return call.callRealMethod();
+            }).when(reads).findOwnedOrder(any(), any());
+            // 直接按历史商品查询时不会经过 ES，独立记录本轮通过 MySQL 事实校验的具体 SKU。
+            doAnswer(call -> {
+                Object matches = call.callRealMethod();
+                for (Object value : (List<?>) matches) {
+                    var card = ((ProductFactService.ProductMatch) value).card();
+                    verified.add(new SkuKey(card.productId(), card.propertyValueIdHash()));
+                }
+                return matches;
+            }).when(facts).matchSkus(any(), any());
+        }
         var fixtureIds = List.copyOf(products.values());
         doAnswer(call -> {
             ProductInfoQuery query = call.getArgument(0);
@@ -347,6 +405,13 @@ class Step17EvaluationTest {
                 recall = new Recall(List.of(), matches, null, null);
             }
             // 独立 A/B 使用相同需求与事实校验，再比较不同召回通路给出的 SKU 候选序列。
+            if (PAIRED) {
+                // 共享向量输入、阈值、TopK 和同一次命中，A 只移除关键词通路。不能用这里的耗时比较两套检索性能。
+                var vectorOnly = new Recall(List.of(), recall.vectorHits(), null, recall.vectorError());
+                productSearch.rank(vectorOnly, requirement, followUp);
+                result.put("vectorRanking", rankings.getLast());
+                rankings.clear();
+            }
             productSearch.rank(recall, requirement, followUp);
             assertNull(recall.failure(), "独立召回通路失败");
             result.put("rankings", List.copyOf(rankings));
@@ -363,7 +428,7 @@ class Step17EvaluationTest {
         result.put("turns", turns);
         for (int index = 0; index < item.path("turns").size(); index++) {
             String question = substitute(item.path("turns").get(index).asText());
-            context(item, "dialogue", index, question);
+            context(item, textOnly ? "text" : "dialogue", index, question);
             var turn = new LinkedHashMap<String, Object>();
             turns.add(turn);
             turn.put("question", question);
@@ -378,6 +443,11 @@ class Step17EvaluationTest {
             await(() -> events.stream().filter(event -> event.get("messageId").equals(messageId))
                     .filter(event -> List.of("COMPLETED", "FAILED", "CANCELLED").contains(event.get("event")))
                     .findFirst().orElse(null), Duration.ofSeconds(3));
+            if (PAIRED) {
+                turn.put("traceId", message.getTraceId());
+                turn.put("toolEvents", List.copyOf(tools));
+                turn.put("verifiedSkus", verified.stream().distinct().toList());
+            }
             turn.put("status", message.getStatus());
             turn.put("errorCode", message.getErrorCode());
             turn.put("bizType", message.getBizType());
@@ -414,6 +484,8 @@ class Step17EvaluationTest {
     private void context(JsonNode item, String lane, int turn, String question) throws Exception {
         call(RELAY + "/context", Map.of("caseId", item.path("id").asText(), "lane", lane, "turn", turn,
                 "question", question));
+        tools.clear();
+        verified.clear();
         retrieval.clear();
         rankings.clear();
         events.clear();
@@ -479,6 +551,7 @@ class Step17EvaluationTest {
 
     private static void runCase(BufferedWriter report, String id, String lane, CaseBody body) throws Exception {
         var row = new LinkedHashMap<String, Object>();
+        if (PAIRED) row.put("runId", RUN);
         row.put("caseId", id);
         row.put("lane", lane);
         long before = System.nanoTime();

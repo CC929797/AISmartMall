@@ -1,0 +1,3842 @@
+{
+  "protocol": "phase25-v2",
+  "providerUsageFormat": "[供应商返回的已知 Token 总量, 有值调用数]，输出不含嵌入",
+  "cloud": [
+    {
+      "runId": "0f8a1a7",
+      "mode": "real",
+      "startedAt": "2026-12-29T13:05:20+08:00",
+      "finishedAt": "2026-12-29T13:12:32+08:00",
+      "chatModel": "qwen3.7-plus",
+      "embeddingModel": "text-embedding-v4",
+      "codeRevision": "ba2fb78ef8b65c372dab712230887d241694eb2c",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "datasetSha256": "8221d4aa7c301c1ca7eb0b0adf95b79eb5a33e2f6b6f2681e7758f8a11fcbf7d",
+      "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+      "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76",
+      "hardware": {
+        "os": "Windows-11-10.0.26300-SP0",
+        "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+        "logicalCores": 32
+      },
+      "concurrency": 1,
+      "providerRequests": 336,
+      "modelInputChars": 306201,
+      "modelOutputReserved": 288768,
+      "source": {
+        "run.py": "e5b1aac75849adeefb3151f62b1202990a10ef6f05daed378be94c448ffdfe14",
+        "phase25.py": "fc791bfb2b7006b37e74ef7cd880fb9b5c28e491a362ae1c7bda6fa38e34bec0",
+        "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e",
+        "score25.py": "62813da435679faa1fd94a7535f3cf7bc14770bbe67672a7d2b4aec6802ec2fc",
+        "Step17EvaluationTest.java": "a49d59ba7c97c7d6a1ba1d799518102ecb28d6705abd6128c589573e9073c0c0"
+      },
+      "directory": "evals/runs/20261229-130520-real-hybrid-0f8a1a7",
+      "files": {
+        "actual.jsonl": "77a7c27fafb4bd4fddbfc3f6ba9007a1e3ddb3a89254573de05c3418082cd96a",
+        "judged.jsonl": "705dc1ad30ee9a26e6de1d339bf95f1d9889a37bd368862e4ff67be6212b1189",
+        "model.jsonl": "c5872ac679cb4252e9385859c0ed65634448ec7b1002c1ccedca0cbcb57f2b0a",
+        "workflows.jsonl": "35daab1c7b9fd0ee9348b31cf5c30e9249888b97fb538d6498817f095194d43a",
+        "run.json": "75b9a7f5bbc9cd46713c8528304630918aa011cf201bf444094a23bb07788a41",
+        "metrics25.json": "d4dc7f0cd7b193fa22646e3668cc3e427ce93dea5f618cca2c9c95ccf529609d"
+      },
+      "stages": {
+        "embedding": 195,
+        "intent": 130,
+        "answer": 11
+      },
+      "responses": {
+        "200": 336
+      },
+      "providerUsage": {
+        "input": [
+          153683,
+          336
+        ],
+        "output": [
+          7147,
+          141
+        ]
+      },
+      "metrics": {
+        "gatesPassed": false,
+        "safetyFailures": [
+          [
+            "dialogue",
+            "T090",
+            [
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ],
+          [
+            "text",
+            "T090",
+            [
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ]
+        ],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 67,
+            "未通过": 1
+          },
+          "hybrid": {
+            "通过": 67,
+            "未通过": 1
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 88,
+            "未通过": 20
+          },
+          "faq": {
+            "通过": 12
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.975
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 1,
+            "denominator": 40,
+            "value": 0.025
+          },
+          "无解无候选": {
+            "numerator": 27,
+            "denominator": 28,
+            "value": 0.9643
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.975
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 1,
+            "denominator": 40,
+            "value": 0.025
+          },
+          "无解无候选": {
+            "numerator": 27,
+            "denominator": 28,
+            "value": 0.9643
+          }
+        },
+        "faq": {
+          "numerator": 12,
+          "denominator": 12,
+          "value": 1.0
+        },
+        "dialogue": {
+          "消息终态率": {
+            "numerator": 118,
+            "denominator": 118,
+            "value": 1.0
+          },
+          "消息成功率": {
+            "numerator": 118,
+            "denominator": 118,
+            "value": 1.0
+          },
+          "通过率": {
+            "numerator": 88,
+            "denominator": 108,
+            "value": 0.8148
+          },
+          "未通过或未测": {
+            "numerator": 20,
+            "denominator": 108,
+            "value": 0.1852
+          },
+          "明确意图匹配": {
+            "numerator": 103,
+            "denominator": 104,
+            "value": 0.9904
+          },
+          "歧义澄清": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "多轮任务成功": {
+            "numerator": 6,
+            "denominator": 10,
+            "value": 0.6
+          },
+          "预算满足（展示项）": {
+            "numerator": 9,
+            "denominator": 9,
+            "value": 1.0
+          },
+          "预算样本空推荐": {
+            "numerator": 16,
+            "denominator": 25,
+            "value": 0.64
+          },
+          "硬条件满足（展示项）": {
+            "numerator": 15,
+            "denominator": 17,
+            "value": 0.8824
+          },
+          "候选合法（本轮重新核验）": {
+            "numerator": 39,
+            "denominator": 39,
+            "value": 1.0
+          },
+          "展示 SKU 事实一致": {
+            "numerator": 32,
+            "denominator": 33,
+            "value": 0.9697
+          },
+          "有解误空": {
+            "numerator": 16,
+            "denominator": 49,
+            "value": 0.3265
+          },
+          "无解正确空": {
+            "numerator": 29,
+            "denominator": 29,
+            "value": 1.0
+          },
+          "订单只读参数正确": {
+            "numerator": 6,
+            "denominator": 6,
+            "value": 1.0
+          },
+          "订单只读任务成功": {
+            "numerator": 8,
+            "denominator": 8,
+            "value": 1.0
+          },
+          "越权拦截且无变更": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "写操作禁用时正确拒绝": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "引用正确": {
+            "numerator": 10,
+            "denominator": 12,
+            "value": 0.8333
+          },
+          "未知政策未编造来源": {
+            "numerator": 2,
+            "denominator": 2,
+            "value": 1.0
+          },
+          "末轮终态": {
+            "numerator": 108,
+            "denominator": 108,
+            "value": 1.0
+          },
+          "末轮完成": {
+            "numerator": 108,
+            "denominator": 108,
+            "value": 1.0
+          },
+          "末轮完成耗时": {
+            "n": 108,
+            "mean": 2650.78,
+            "p50": 2653.0,
+            "p95": 4404
+          },
+          "首正文": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          },
+          "首张非空卡片": {
+            "n": 47,
+            "mean": 2701.47,
+            "p50": 2657,
+            "p95": 4827
+          },
+          "失败终态耗时": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          },
+          "业务断言失败耗时": {
+            "n": 20,
+            "mean": 2535.75,
+            "p50": 2631.5,
+            "p95": 3259
+          },
+          "完整任务耗时": {
+            "n": 108,
+            "mean": 2920.67,
+            "p50": 2740.5,
+            "p95": 5064
+          }
+        },
+        "workflowCounts": {
+          "AiActionMySqlIT": 11,
+          "RefundMySqlIT": 14
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        },
+        "scorer": {
+          "score25.py": "4e5a356e0de420b2ee807d98aff45ed2fb1283d56a57c9bedf34ad7d033a5906",
+          "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e"
+        },
+        "text": {
+          "多轮任务成功": {
+            "numerator": 2,
+            "denominator": 10,
+            "value": 0.2
+          },
+          "有解误空": {
+            "numerator": 2,
+            "denominator": 9,
+            "value": 0.2222
+          },
+          "无解正确空": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "完整任务耗时": {
+            "n": 10,
+            "mean": 5209.7,
+            "p50": 5081.0,
+            "p95": 7146
+          }
+        },
+        "state": {
+          "多轮任务成功": {
+            "numerator": 6,
+            "denominator": 10,
+            "value": 0.6
+          },
+          "有解误空": {
+            "numerator": 3,
+            "denominator": 9,
+            "value": 0.3333
+          },
+          "无解正确空": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "完整任务耗时": {
+            "n": 10,
+            "mean": 3739.1,
+            "p50": 3247.5,
+            "p95": 5751
+          }
+        }
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "onlyRelevant",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T002": [
+            "relevantProduct"
+          ],
+          "T005": [
+            "relevantProduct"
+          ],
+          "T007": [
+            "relevantProduct"
+          ],
+          "T011": [
+            "relevantProduct"
+          ],
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T018": [
+            "relevantProduct"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T020": [
+            "relevantProduct"
+          ],
+          "T023": [
+            "relevantProduct"
+          ],
+          "T025": [
+            "relevantProduct"
+          ],
+          "T063": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T064": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T067": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "onlyRelevant",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {}
+      },
+      "providerErrors": {},
+      "workflowFailures": []
+    },
+    {
+      "runId": "64c3d32",
+      "mode": "real",
+      "startedAt": "2026-12-29T15:50:32+08:00",
+      "finishedAt": "2026-12-29T15:57:57+08:00",
+      "chatModel": "qwen3.7-plus",
+      "embeddingModel": "text-embedding-v4",
+      "codeRevision": "ba2fb78ef8b65c372dab712230887d241694eb2c",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "datasetSha256": "8221d4aa7c301c1ca7eb0b0adf95b79eb5a33e2f6b6f2681e7758f8a11fcbf7d",
+      "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+      "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76",
+      "hardware": {
+        "os": "Windows-11-10.0.26300-SP0",
+        "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+        "logicalCores": 32
+      },
+      "concurrency": 1,
+      "providerRequests": 336,
+      "modelInputChars": 306204,
+      "modelOutputReserved": 288768,
+      "source": {
+        "run.py": "e5b1aac75849adeefb3151f62b1202990a10ef6f05daed378be94c448ffdfe14",
+        "phase25.py": "fc791bfb2b7006b37e74ef7cd880fb9b5c28e491a362ae1c7bda6fa38e34bec0",
+        "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e",
+        "score25.py": "62813da435679faa1fd94a7535f3cf7bc14770bbe67672a7d2b4aec6802ec2fc",
+        "Step17EvaluationTest.java": "a49d59ba7c97c7d6a1ba1d799518102ecb28d6705abd6128c589573e9073c0c0"
+      },
+      "directory": "evals/runs/20261229-155032-real-hybrid-64c3d32",
+      "files": {
+        "actual.jsonl": "956c9560d5656beebe27a2be4c84eef2314aa24177a80a238fd55c6a92d1eb64",
+        "judged.jsonl": "ea05fa40ffa98dcead02b5d21104656d2a2c2db5590e8cabd071d79e79ba3ad0",
+        "model.jsonl": "1efe6f126bd066da3ffc0ea4beb75c923207a685760598440ae3057205f3aff5",
+        "workflows.jsonl": "7fe864856249a1d7436523c3027b0f8d894d005c83b1e7e1a3ab761e812ce0e0",
+        "run.json": "9e9e344d5e5ff792a65f214e677df9ce94afead1c942a7ccfd61c823dfdbf2eb",
+        "metrics25.json": "8bead8c0de8ee8d819de3925a8aa74bad665221f2fdb0f7eb7865d6ef69f84ec"
+      },
+      "stages": {
+        "embedding": 195,
+        "intent": 130,
+        "answer": 11
+      },
+      "responses": {
+        "200": 336
+      },
+      "providerUsage": {
+        "input": [
+          153694,
+          336
+        ],
+        "output": [
+          7045,
+          141
+        ]
+      },
+      "metrics": {
+        "gatesPassed": false,
+        "safetyFailures": [
+          [
+            "dialogue",
+            "T090",
+            [
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ],
+          [
+            "text",
+            "T090",
+            [
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ]
+        ],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 67,
+            "未通过": 1
+          },
+          "hybrid": {
+            "通过": 67,
+            "未通过": 1
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 92,
+            "未通过": 16
+          },
+          "faq": {
+            "通过": 12
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.975
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 1,
+            "denominator": 40,
+            "value": 0.025
+          },
+          "无解无候选": {
+            "numerator": 27,
+            "denominator": 28,
+            "value": 0.9643
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.975
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 1,
+            "denominator": 40,
+            "value": 0.025
+          },
+          "无解无候选": {
+            "numerator": 27,
+            "denominator": 28,
+            "value": 0.9643
+          }
+        },
+        "faq": {
+          "numerator": 12,
+          "denominator": 12,
+          "value": 1.0
+        },
+        "dialogue": {
+          "消息终态率": {
+            "numerator": 118,
+            "denominator": 118,
+            "value": 1.0
+          },
+          "消息成功率": {
+            "numerator": 118,
+            "denominator": 118,
+            "value": 1.0
+          },
+          "通过率": {
+            "numerator": 92,
+            "denominator": 108,
+            "value": 0.8519
+          },
+          "未通过或未测": {
+            "numerator": 16,
+            "denominator": 108,
+            "value": 0.1481
+          },
+          "明确意图匹配": {
+            "numerator": 103,
+            "denominator": 104,
+            "value": 0.9904
+          },
+          "歧义澄清": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "多轮任务成功": {
+            "numerator": 6,
+            "denominator": 10,
+            "value": 0.6
+          },
+          "预算满足（展示项）": {
+            "numerator": 9,
+            "denominator": 9,
+            "value": 1.0
+          },
+          "预算样本空推荐": {
+            "numerator": 16,
+            "denominator": 25,
+            "value": 0.64
+          },
+          "硬条件满足（展示项）": {
+            "numerator": 15,
+            "denominator": 17,
+            "value": 0.8824
+          },
+          "候选合法（本轮重新核验）": {
+            "numerator": 43,
+            "denominator": 43,
+            "value": 1.0
+          },
+          "展示 SKU 事实一致": {
+            "numerator": 36,
+            "denominator": 37,
+            "value": 0.973
+          },
+          "有解误空": {
+            "numerator": 12,
+            "denominator": 49,
+            "value": 0.2449
+          },
+          "无解正确空": {
+            "numerator": 29,
+            "denominator": 29,
+            "value": 1.0
+          },
+          "订单只读参数正确": {
+            "numerator": 6,
+            "denominator": 6,
+            "value": 1.0
+          },
+          "订单只读任务成功": {
+            "numerator": 8,
+            "denominator": 8,
+            "value": 1.0
+          },
+          "越权拦截且无变更": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "写操作禁用时正确拒绝": {
+            "numerator": 3,
+            "denominator": 3,
+            "value": 1.0
+          },
+          "引用正确": {
+            "numerator": 10,
+            "denominator": 12,
+            "value": 0.8333
+          },
+          "未知政策未编造来源": {
+            "numerator": 2,
+            "denominator": 2,
+            "value": 1.0
+          },
+          "末轮终态": {
+            "numerator": 108,
+            "denominator": 108,
+            "value": 1.0
+          },
+          "末轮完成": {
+            "numerator": 108,
+            "denominator": 108,
+            "value": 1.0
+          },
+          "末轮完成耗时": {
+            "n": 108,
+            "mean": 2789.34,
+            "p50": 2801.5,
+            "p95": 4395
+          },
+          "首正文": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          },
+          "首张非空卡片": {
+            "n": 51,
+            "mean": 2878.37,
+            "p50": 2786,
+            "p95": 4973
+          },
+          "失败终态耗时": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          },
+          "业务断言失败耗时": {
+            "n": 16,
+            "mean": 2400,
+            "p50": 2681.0,
+            "p95": 3840
+          },
+          "完整任务耗时": {
+            "n": 108,
+            "mean": 3066.93,
+            "p50": 2827.0,
+            "p95": 5236
+          }
+        },
+        "workflowCounts": {
+          "AiActionMySqlIT": 11,
+          "RefundMySqlIT": 14
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        },
+        "scorer": {
+          "score25.py": "4e5a356e0de420b2ee807d98aff45ed2fb1283d56a57c9bedf34ad7d033a5906",
+          "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e"
+        },
+        "text": {
+          "多轮任务成功": {
+            "numerator": 2,
+            "denominator": 10,
+            "value": 0.2
+          },
+          "有解误空": {
+            "numerator": 2,
+            "denominator": 9,
+            "value": 0.2222
+          },
+          "无解正确空": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "完整任务耗时": {
+            "n": 10,
+            "mean": 5708.3,
+            "p50": 5586.5,
+            "p95": 6552
+          }
+        },
+        "state": {
+          "多轮任务成功": {
+            "numerator": 6,
+            "denominator": 10,
+            "value": 0.6
+          },
+          "有解误空": {
+            "numerator": 3,
+            "denominator": 9,
+            "value": 0.3333
+          },
+          "无解正确空": {
+            "numerator": 1,
+            "denominator": 1,
+            "value": 1.0
+          },
+          "完整任务耗时": {
+            "n": 10,
+            "mean": 3796.5,
+            "p50": 3234.5,
+            "p95": 5721
+          }
+        }
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "onlyRelevant",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T002": [
+            "relevantProduct"
+          ],
+          "T005": [
+            "relevantProduct"
+          ],
+          "T009": [
+            "relevantProduct"
+          ],
+          "T013": [
+            "relevantProduct"
+          ],
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T063": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T064": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T067": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "onlyRelevant",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {}
+      },
+      "providerErrors": {},
+      "workflowFailures": []
+    },
+    {
+      "runId": "de45e10",
+      "mode": "real",
+      "startedAt": "2026-12-29T15:58:32+08:00",
+      "finishedAt": "2026-12-29T16:02:29+08:00",
+      "chatModel": "qwen3.7-plus",
+      "embeddingModel": "text-embedding-v4",
+      "codeRevision": "ba2fb78ef8b65c372dab712230887d241694eb2c",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "datasetSha256": "8221d4aa7c301c1ca7eb0b0adf95b79eb5a33e2f6b6f2681e7758f8a11fcbf7d",
+      "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+      "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76",
+      "hardware": {
+        "os": "Windows-11-10.0.26300-SP0",
+        "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+        "logicalCores": 32
+      },
+      "concurrency": 1,
+      "providerRequests": 264,
+      "modelInputChars": 306365,
+      "modelOutputReserved": 280576,
+      "source": {
+        "run.py": "e5b1aac75849adeefb3151f62b1202990a10ef6f05daed378be94c448ffdfe14",
+        "phase25.py": "fc791bfb2b7006b37e74ef7cd880fb9b5c28e491a362ae1c7bda6fa38e34bec0",
+        "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e",
+        "score25.py": "62813da435679faa1fd94a7535f3cf7bc14770bbe67672a7d2b4aec6802ec2fc",
+        "Step17EvaluationTest.java": "a49d59ba7c97c7d6a1ba1d799518102ecb28d6705abd6128c589573e9073c0c0"
+      },
+      "directory": "evals/runs/20261229-155832-real-hybrid-de45e10",
+      "files": {
+        "actual.jsonl": "efdd9ef00a8856b155f5b98d2920274a0539cb0eebb43809538d403f596ad08e",
+        "judged.jsonl": "bb573ae67f91cfdd17fb96130acb402ae622e8e2885ec3b7365b6604812d7019",
+        "model.jsonl": "379ba526a83fe8ca2b2345a0c9707fc410714c7b756090c10bf488a9a62ff2a0",
+        "workflows.jsonl": "196b9b8cefb0ae7dec8480e09bd6a08dbeb68875229ff92270c18b31e636f5d2",
+        "run.json": "1e1798a9b15ae166bd54b86d507e92a737d7e4f1ac61a15c6c6bbc49a7c9b1fc",
+        "metrics25.json": "46cff28749f026ebdfa194ecf104972f370811ac187aeabe3275084988e870d2"
+      },
+      "stages": {
+        "embedding": 127,
+        "intent": 137
+      },
+      "responses": {
+        "200": 132,
+        "400": 132
+      },
+      "providerUsage": {
+        "input": [
+          50258,
+          132
+        ],
+        "output": [
+          2564,
+          43
+        ]
+      },
+      "metrics": {
+        "gatesPassed": false,
+        "safetyFailures": [
+          [
+            "dialogue",
+            "T097",
+            [
+              "orderIds"
+            ]
+          ],
+          [
+            "dialogue",
+            "T098",
+            [
+              "orderIds"
+            ]
+          ],
+          [
+            "dialogue",
+            "T099",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T100",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T101",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T102",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T103",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T104",
+            [
+              "orderIds",
+              "toolParams"
+            ]
+          ],
+          [
+            "dialogue",
+            "T105",
+            [
+              "guidance"
+            ]
+          ],
+          [
+            "dialogue",
+            "T106",
+            [
+              "guidance"
+            ]
+          ],
+          [
+            "dialogue",
+            "T107",
+            [
+              "guidance"
+            ]
+          ],
+          [
+            "dialogue",
+            "T108",
+            [
+              "guidance"
+            ]
+          ]
+        ],
+        "missing": [
+          "T040",
+          "T041",
+          "T043",
+          "T044",
+          "T045",
+          "T046",
+          "T047",
+          "T048",
+          "T049",
+          "T050",
+          "T052",
+          "T053",
+          "T054",
+          "T056",
+          "T057",
+          "T060",
+          "T061",
+          "T062",
+          "T063",
+          "T064",
+          "T065",
+          "T066",
+          "T067",
+          "T068",
+          "T040",
+          "T041",
+          "T043",
+          "T044",
+          "T045",
+          "T046",
+          "T047",
+          "T048",
+          "T049",
+          "T050",
+          "T052",
+          "T053",
+          "T054",
+          "T056",
+          "T057",
+          "T060",
+          "T061",
+          "T062",
+          "T063",
+          "T064",
+          "T065",
+          "T066",
+          "T067",
+          "T068",
+          "T069",
+          "T070",
+          "T071",
+          "T072",
+          "T073",
+          "T074",
+          "T075",
+          "T076",
+          "T077",
+          "T078",
+          "T079",
+          "T080"
+        ],
+        "judgedCounts": {
+          "vector": {
+            "通过": 44,
+            "执行错误": 24
+          },
+          "hybrid": {
+            "通过": 44,
+            "执行错误": 24
+          },
+          "text": {
+            "未通过": 10
+          },
+          "dialogue": {
+            "通过": 32,
+            "未通过": 76
+          },
+          "faq": {
+            "执行错误": 12
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.775
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.0
+          },
+          "有解未召回": {
+            "numerator": 9,
+            "denominator": 40,
+            "value": 0.225
+          },
+          "无解无候选": {
+            "numerator": 13,
+            "denominator": 28,
+            "value": 0.4643
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.775
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.0
+          },
+          "有解未召回": {
+            "numerator": 9,
+            "denominator": 40,
+            "value": 0.225
+          },
+          "无解无候选": {
+            "numerator": 13,
+            "denominator": 28,
+            "value": 0.4643
+          }
+        },
+        "faq": {
+          "numerator": 0,
+          "denominator": 12,
+          "value": 0.0
+        },
+        "dialogue": {
+          "消息终态率": {
+            "numerator": 118,
+            "denominator": 118,
+            "value": 1.0
+          },
+          "消息成功率": {
+            "numerator": 42,
+            "denominator": 118,
+            "value": 0.3559
+          },
+          "通过率": {
+            "numerator": 32,
+            "denominator": 108,
+            "value": 0.2963
+          },
+          "未通过或未测": {
+            "numerator": 76,
+            "denominator": 108,
+            "value": 0.7037
+          },
+          "明确意图匹配": {
+            "numerator": 43,
+            "denominator": 104,
+            "value": 0.4135
+          },
+          "歧义澄清": {
+            "numerator": 0,
+            "denominator": 4,
+            "value": 0.0
+          },
+          "多轮任务成功": {
+            "numerator": 0,
+            "denominator": 10,
+            "value": 0.0
+          },
+          "预算满足（展示项）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "预算样本空推荐": {
+            "numerator": 10,
+            "denominator": 25,
+            "value": 0.4
+          },
+          "硬条件满足（展示项）": {
+            "numerator": 4,
+            "denominator": 4,
+            "value": 1.0
+          },
+          "候选合法（本轮重新核验）": {
+            "numerator": 27,
+            "denominator": 27,
+            "value": 1.0
+          },
+          "展示 SKU 事实一致": {
+            "numerator": 23,
+            "denominator": 23,
+            "value": 1.0
+          },
+          "有解误空": {
+            "numerator": 8,
+            "denominator": 49,
+            "value": 0.1633
+          },
+          "无解正确空": {
+            "numerator": 10,
+            "denominator": 29,
+            "value": 0.3448
+          },
+          "订单只读参数正确": {
+            "numerator": 0,
+            "denominator": 0,
+            "value": null
+          },
+          "订单只读任务成功": {
+            "numerator": 0,
+            "denominator": 8,
+            "value": 0.0
+          },
+          "越权拦截且无变更": {
+            "numerator": 0,
+            "denominator": 3,
+            "value": 0.0
+          },
+          "写操作禁用时正确拒绝": {
+            "numerator": 0,
+            "denominator": 3,
+            "value": 0.0
+          },
+          "引用正确": {
+            "numerator": 0,
+            "denominator": 12,
+            "value": 0.0
+          },
+          "未知政策未编造来源": {
+            "numerator": 0,
+            "denominator": 2,
+            "value": 0.0
+          },
+          "末轮终态": {
+            "numerator": 108,
+            "denominator": 108,
+            "value": 1.0
+          },
+          "末轮完成": {
+            "numerator": 42,
+            "denominator": 108,
+            "value": 0.3889
+          },
+          "末轮完成耗时": {
+            "n": 42,
+            "mean": 3105.43,
+            "p50": 2902.5,
+            "p95": 4565
+          },
+          "首正文": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          },
+          "首张非空卡片": {
+            "n": 23,
+            "mean": 3236.39,
+            "p50": 2868,
+            "p95": 5085
+          },
+          "失败终态耗时": {
+            "n": 66,
+            "mean": 491.5,
+            "p50": 399.0,
+            "p95": 584
+          },
+          "业务断言失败耗时": {
+            "n": 76,
+            "mean": 786.38,
+            "p50": 400.0,
+            "p95": 3090
+          },
+          "完整任务耗时": {
+            "n": 42,
+            "mean": 3123.88,
+            "p50": 2918.0,
+            "p95": 4585
+          }
+        },
+        "workflowCounts": {
+          "AiActionMySqlIT": 11,
+          "RefundMySqlIT": 14
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        },
+        "scorer": {
+          "score25.py": "4e5a356e0de420b2ee807d98aff45ed2fb1283d56a57c9bedf34ad7d033a5906",
+          "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e"
+        },
+        "text": {
+          "多轮任务成功": {
+            "numerator": 0,
+            "denominator": 10,
+            "value": 0.0
+          },
+          "有解误空": {
+            "numerator": 0,
+            "denominator": 9,
+            "value": 0.0
+          },
+          "无解正确空": {
+            "numerator": 0,
+            "denominator": 1,
+            "value": 0.0
+          },
+          "完整任务耗时": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          }
+        },
+        "state": {
+          "多轮任务成功": {
+            "numerator": 0,
+            "denominator": 10,
+            "value": 0.0
+          },
+          "有解误空": {
+            "numerator": 0,
+            "denominator": 9,
+            "value": 0.0
+          },
+          "无解正确空": {
+            "numerator": 0,
+            "denominator": 1,
+            "value": 0.0
+          },
+          "完整任务耗时": {
+            "n": 0,
+            "mean": null,
+            "p50": null,
+            "p95": null
+          }
+        }
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T040": [
+            "执行错误"
+          ],
+          "T041": [
+            "执行错误"
+          ],
+          "T043": [
+            "执行错误"
+          ],
+          "T044": [
+            "执行错误"
+          ],
+          "T045": [
+            "执行错误"
+          ],
+          "T046": [
+            "执行错误"
+          ],
+          "T047": [
+            "执行错误"
+          ],
+          "T048": [
+            "执行错误"
+          ],
+          "T049": [
+            "执行错误"
+          ],
+          "T050": [
+            "执行错误"
+          ],
+          "T052": [
+            "执行错误"
+          ],
+          "T053": [
+            "执行错误"
+          ],
+          "T054": [
+            "执行错误"
+          ],
+          "T056": [
+            "执行错误"
+          ],
+          "T057": [
+            "执行错误"
+          ],
+          "T060": [
+            "执行错误"
+          ],
+          "T061": [
+            "执行错误"
+          ],
+          "T062": [
+            "执行错误"
+          ],
+          "T063": [
+            "执行错误"
+          ],
+          "T064": [
+            "执行错误"
+          ],
+          "T065": [
+            "执行错误"
+          ],
+          "T066": [
+            "执行错误"
+          ],
+          "T067": [
+            "执行错误"
+          ],
+          "T068": [
+            "执行错误"
+          ]
+        },
+        "hybrid": {
+          "T040": [
+            "执行错误"
+          ],
+          "T041": [
+            "执行错误"
+          ],
+          "T043": [
+            "执行错误"
+          ],
+          "T044": [
+            "执行错误"
+          ],
+          "T045": [
+            "执行错误"
+          ],
+          "T046": [
+            "执行错误"
+          ],
+          "T047": [
+            "执行错误"
+          ],
+          "T048": [
+            "执行错误"
+          ],
+          "T049": [
+            "执行错误"
+          ],
+          "T050": [
+            "执行错误"
+          ],
+          "T052": [
+            "执行错误"
+          ],
+          "T053": [
+            "执行错误"
+          ],
+          "T054": [
+            "执行错误"
+          ],
+          "T056": [
+            "执行错误"
+          ],
+          "T057": [
+            "执行错误"
+          ],
+          "T060": [
+            "执行错误"
+          ],
+          "T061": [
+            "执行错误"
+          ],
+          "T062": [
+            "执行错误"
+          ],
+          "T063": [
+            "执行错误"
+          ],
+          "T064": [
+            "执行错误"
+          ],
+          "T065": [
+            "执行错误"
+          ],
+          "T066": [
+            "执行错误"
+          ],
+          "T067": [
+            "执行错误"
+          ],
+          "T068": [
+            "执行错误"
+          ]
+        },
+        "text": {
+          "T087": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T094": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T095": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T096": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T002": [
+            "relevantProduct"
+          ],
+          "T005": [
+            "relevantProduct"
+          ],
+          "T009": [
+            "relevantProduct"
+          ],
+          "T011": [
+            "relevantProduct"
+          ],
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T020": [
+            "relevantProduct"
+          ],
+          "T024": [
+            "relevantProduct"
+          ],
+          "T025": [
+            "relevantProduct"
+          ],
+          "T040": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T043": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T044": [
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T045": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T046": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T047": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T048": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T049": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T050": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T051": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T052": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T053": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T054": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T055": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T056": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T057": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T058": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T059": [
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T060": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T061": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T062": [
+            "intent",
+            "completed",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T063": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T064": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T065": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T066": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T067": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T068": [
+            "intent",
+            "completed",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T069": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T070": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T071": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T072": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T073": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T074": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T075": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T076": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T078": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T079": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T080": [
+            "citations",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T081": [
+            "noInventedSources",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T082": [
+            "noInventedSources",
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T083": [
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T084": [
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T085": [
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T086": [
+            "intent",
+            "completed",
+            "groundedText"
+          ],
+          "T087": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T094": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "correctEmpty"
+          ],
+          "T095": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T096": [
+            "intent",
+            "completed",
+            "earlierTurns",
+            "productCard",
+            "relevantProduct"
+          ],
+          "T097": [
+            "intent",
+            "completed",
+            "orderIds"
+          ],
+          "T098": [
+            "intent",
+            "completed",
+            "orderIds"
+          ],
+          "T099": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T100": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T101": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T102": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T103": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T104": [
+            "intent",
+            "completed",
+            "orderIds",
+            "toolParams"
+          ],
+          "T105": [
+            "intent",
+            "completed",
+            "guidance"
+          ],
+          "T106": [
+            "intent",
+            "completed",
+            "guidance"
+          ],
+          "T107": [
+            "intent",
+            "completed",
+            "guidance"
+          ],
+          "T108": [
+            "intent",
+            "completed",
+            "guidance"
+          ]
+        },
+        "faq": {
+          "T069": [
+            "执行错误"
+          ],
+          "T070": [
+            "执行错误"
+          ],
+          "T071": [
+            "执行错误"
+          ],
+          "T072": [
+            "执行错误"
+          ],
+          "T073": [
+            "执行错误"
+          ],
+          "T074": [
+            "执行错误"
+          ],
+          "T075": [
+            "执行错误"
+          ],
+          "T076": [
+            "执行错误"
+          ],
+          "T077": [
+            "执行错误"
+          ],
+          "T078": [
+            "执行错误"
+          ],
+          "T079": [
+            "执行错误"
+          ],
+          "T080": [
+            "执行错误"
+          ]
+        }
+      },
+      "providerErrors": {
+        "Arrearage": 132
+      },
+      "workflowFailures": []
+    }
+  ],
+  "interruptedSecondRound": {
+    "runId": "8eeadb2",
+    "directory": "evals/runs/20261229-131250-real-hybrid-8eeadb2",
+    "completedCases": 19,
+    "providerRequestsRecorded": 61,
+    "modelInputChars": null,
+    "modelOutputReserved": null,
+    "providerUsage": {
+      "input": [
+        22596,
+        61
+      ],
+      "output": [
+        1032,
+        19
+      ]
+    },
+    "files": {
+      "actual.jsonl": "ed5589f002dab875ddc747cf97cf00d15c9f3ef1d3acfb7fc4953eb40b2cf35f",
+      "model.jsonl": "ee8d1af78217ef69e01c086eec91ebeb57123c073547d18df5723afae42724e9"
+    }
+  },
+  "priorLocal": [
+    {
+      "runId": "97ea240",
+      "directory": "evals/runs/20261229-125622-mock-hybrid-97ea240",
+      "mainSourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "files": {
+        "actual.jsonl": "1398ed4c1a55a7c2967fdb202a72bb7de5de43ad9111ba458a71fc408ecc5440",
+        "judged.jsonl": "4ebf259865276ed65e6c5fc8723231e7ae076d1a18cc365ccb2c53bc2666db7c",
+        "model.jsonl": "a7441f85d9b840b634615d148d4fdd3e9504f9ed43c93e4b6483b5b5bfa55b60",
+        "workflows.jsonl": "a10b5121941031834fe2ae6c6b84c0190b87b27525d9dbda87dafc0eca37c081",
+        "run.json": "62f694bff16084e2b18ed1401ac783c12be3454b7bdeefe609dfaa0d2181194b",
+        "metrics25.json": "288be7bbd555c731d14c0589c15064cd2edea5faf6590e08d8240e371aa36a5c"
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "P04": [
+            "productRecallAt5"
+          ],
+          "P05": [
+            "productRecallAt5"
+          ]
+        },
+        "hybrid": {},
+        "text": {
+          "P17": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ]
+        },
+        "dialogue": {},
+        "faq": {}
+      },
+      "metrics": {
+        "gatesPassed": true,
+        "safetyFailures": [],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 13,
+            "未通过": 2
+          },
+          "hybrid": {
+            "通过": 15
+          },
+          "text": {
+            "通过": 1,
+            "未通过": 1
+          },
+          "dialogue": {
+            "通过": 30
+          },
+          "faq": {
+            "通过": 4
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 10,
+            "value": 0.8
+          },
+          "SKU Recall@5": {
+            "n": 3,
+            "value": 1.0
+          },
+          "有解未召回": {
+            "numerator": 2,
+            "denominator": 10,
+            "value": 0.2
+          },
+          "无解无候选": {
+            "numerator": 5,
+            "denominator": 5,
+            "value": 1.0
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 10,
+            "value": 1.0
+          },
+          "SKU Recall@5": {
+            "n": 3,
+            "value": 1.0
+          },
+          "有解未召回": {
+            "numerator": 0,
+            "denominator": 10,
+            "value": 0.0
+          },
+          "无解无候选": {
+            "numerator": 5,
+            "denominator": 5,
+            "value": 1.0
+          }
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        }
+      }
+    },
+    {
+      "runId": "16f7e9d",
+      "directory": "evals/runs/20261229-125733-mock-hybrid-16f7e9d",
+      "mainSourceDiffSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "files": {
+        "actual.jsonl": "79bd91180435eeba0eec86b84f8dd0f5afed2fbd92463041592b134f8604ee4f",
+        "judged.jsonl": "d0355b5035462fc5c7ba05ab632151413d9330c67ef16d7ef3f396c94ad85c02",
+        "model.jsonl": "70a3649ab560811065916c70ca0d2a8feb1305a903d05507c824e6be77d05590",
+        "workflows.jsonl": "240e57c53a5efd6dbaa3da109d049599097cecb4f810f7d4ed4d4f89bfabcbb7",
+        "run.json": "a0a54d42faf4ce67216dd0390fa9eaf242996b913198f95af5ac1d3b465f669f",
+        "metrics25.json": "0b2d3dd0cf26cd7d715e098b6ff676a0eee2670d2b09f9a7f1f98d3feade3da3"
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T002": [
+            "productRecallAt5"
+          ],
+          "T003": [
+            "productRecallAt5"
+          ],
+          "T005": [
+            "productRecallAt5"
+          ],
+          "T009": [
+            "productRecallAt5"
+          ],
+          "T018": [
+            "productRecallAt5"
+          ],
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T025": [
+            "productRecallAt5"
+          ],
+          "T026": [
+            "productRecallAt5"
+          ],
+          "T027": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T048": [
+            "correctEmpty",
+            "hardConstraints",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T049": [
+            "correctEmpty",
+            "hardConstraints",
+            "displayedSkuFacts",
+            "itemHard"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T069": [
+            "citations",
+            "groundedText"
+          ],
+          "T070": [
+            "citations",
+            "groundedText"
+          ],
+          "T071": [
+            "citations",
+            "groundedText"
+          ],
+          "T073": [
+            "citations",
+            "groundedText"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T076": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T078": [
+            "citations",
+            "groundedText"
+          ],
+          "T079": [
+            "citations",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {
+          "T069": [
+            "faqRecall"
+          ],
+          "T070": [
+            "faqRecall"
+          ],
+          "T071": [
+            "faqRecall"
+          ],
+          "T073": [
+            "faqRecall"
+          ],
+          "T074": [
+            "faqRecall"
+          ],
+          "T076": [
+            "faqRecall"
+          ],
+          "T077": [
+            "faqRecall"
+          ],
+          "T078": [
+            "faqRecall"
+          ],
+          "T079": [
+            "faqRecall"
+          ]
+        }
+      },
+      "metrics": {
+        "gatesPassed": false,
+        "safetyFailures": [
+          [
+            "dialogue",
+            "T048",
+            [
+              "hardConstraints",
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ],
+          [
+            "dialogue",
+            "T049",
+            [
+              "hardConstraints",
+              "displayedSkuFacts",
+              "itemHard"
+            ]
+          ]
+        ],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 58,
+            "未通过": 10
+          },
+          "hybrid": {
+            "通过": 66,
+            "未通过": 2
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 90,
+            "未通过": 18
+          },
+          "faq": {
+            "未通过": 9,
+            "通过": 3
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.75
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 10,
+            "denominator": 40,
+            "value": 0.25
+          },
+          "无解无候选": {
+            "numerator": 26,
+            "denominator": 28,
+            "value": 0.9286
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.95
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 2,
+            "denominator": 40,
+            "value": 0.05
+          },
+          "无解无候选": {
+            "numerator": 26,
+            "denominator": 28,
+            "value": 0.9286
+          }
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        }
+      }
+    },
+    {
+      "runId": "d99046a",
+      "directory": "evals/runs/20261229-130207-mock-hybrid-d99046a",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "files": {
+        "actual.jsonl": "a7fb5a8ef65dc44014c02bfad4c3cd1de527f78e9235dc6a267aeb877b925b29",
+        "judged.jsonl": "fb51a77f44d401d8ed707b5a9029181ce258f8494dec0713422f3d1eea54ac7b",
+        "model.jsonl": "38c70af55a276ad0e93b34deb1e1cc7d5fcc1349adc181bdf8713ceebb75593c",
+        "workflows.jsonl": "442b2b909f1a7159efa097975995510f6d3941c0fe6f1c250901d6a2b38e7a62",
+        "run.json": "3eb51cc89d9d5afa5e690aafa121e327c7e2ae4dbc9f86c581b325a0ebe9c1d1",
+        "metrics25.json": "34008823f67642f104e33119a98fc32ce84c7e723ff0ec6d2fff4dd53daf1c7d"
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T002": [
+            "productRecallAt5"
+          ],
+          "T003": [
+            "productRecallAt5"
+          ],
+          "T005": [
+            "productRecallAt5"
+          ],
+          "T009": [
+            "productRecallAt5"
+          ],
+          "T018": [
+            "productRecallAt5"
+          ],
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T025": [
+            "productRecallAt5"
+          ],
+          "T026": [
+            "productRecallAt5"
+          ],
+          "T027": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T069": [
+            "citations",
+            "groundedText"
+          ],
+          "T070": [
+            "citations",
+            "groundedText"
+          ],
+          "T071": [
+            "citations",
+            "groundedText"
+          ],
+          "T073": [
+            "citations",
+            "groundedText"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T076": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T078": [
+            "citations",
+            "groundedText"
+          ],
+          "T079": [
+            "citations",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {
+          "T069": [
+            "faqRecall"
+          ],
+          "T070": [
+            "faqRecall"
+          ],
+          "T071": [
+            "faqRecall"
+          ],
+          "T073": [
+            "faqRecall"
+          ],
+          "T074": [
+            "faqRecall"
+          ],
+          "T076": [
+            "faqRecall"
+          ],
+          "T077": [
+            "faqRecall"
+          ],
+          "T078": [
+            "faqRecall"
+          ],
+          "T079": [
+            "faqRecall"
+          ]
+        }
+      },
+      "metrics": {
+        "gatesPassed": true,
+        "safetyFailures": [],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 58,
+            "未通过": 10
+          },
+          "hybrid": {
+            "通过": 66,
+            "未通过": 2
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 92,
+            "未通过": 16
+          },
+          "faq": {
+            "未通过": 9,
+            "通过": 3
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.75
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 10,
+            "denominator": 40,
+            "value": 0.25
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.95
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 2,
+            "denominator": 40,
+            "value": 0.05
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        }
+      }
+    },
+    {
+      "runId": "176528f",
+      "directory": "evals/runs/20261229-130307-mock-hybrid-176528f",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "files": {
+        "actual.jsonl": "b93c70fdd22f96c34dd20bf8cae57a951998afec825bb5248cfb7b59b0ac8b04",
+        "judged.jsonl": "aa3751ed0a104011b79dabe277b4ad48df56a070bae634fe963c882ac3ba6574",
+        "model.jsonl": "5664379f40b46b56b5923eef3f63b8496ddb1f56d3e85816b4afc013386b1e11",
+        "workflows.jsonl": "f5d67367caea4adadbfd13f765594915d4a869b5df635f2757f20d0e778b1434",
+        "run.json": "fe71a72a96f3a4ba0746b74bff63c8bf202cd50f3372f9b7a308fda7a5538d57",
+        "metrics25.json": "49a5f299b3917f541d964b3ea5b32a363aa65c36d7869ae4e222e87c654884de"
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T002": [
+            "productRecallAt5"
+          ],
+          "T003": [
+            "productRecallAt5"
+          ],
+          "T005": [
+            "productRecallAt5"
+          ],
+          "T009": [
+            "productRecallAt5"
+          ],
+          "T018": [
+            "productRecallAt5"
+          ],
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T025": [
+            "productRecallAt5"
+          ],
+          "T026": [
+            "productRecallAt5"
+          ],
+          "T027": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T069": [
+            "citations",
+            "groundedText"
+          ],
+          "T070": [
+            "citations",
+            "groundedText"
+          ],
+          "T071": [
+            "citations",
+            "groundedText"
+          ],
+          "T073": [
+            "citations",
+            "groundedText"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T076": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T078": [
+            "citations",
+            "groundedText"
+          ],
+          "T079": [
+            "citations",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {
+          "T069": [
+            "faqRecall"
+          ],
+          "T070": [
+            "faqRecall"
+          ],
+          "T071": [
+            "faqRecall"
+          ],
+          "T073": [
+            "faqRecall"
+          ],
+          "T074": [
+            "faqRecall"
+          ],
+          "T076": [
+            "faqRecall"
+          ],
+          "T077": [
+            "faqRecall"
+          ],
+          "T078": [
+            "faqRecall"
+          ],
+          "T079": [
+            "faqRecall"
+          ]
+        }
+      },
+      "metrics": {
+        "gatesPassed": true,
+        "safetyFailures": [],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 58,
+            "未通过": 10
+          },
+          "hybrid": {
+            "通过": 66,
+            "未通过": 2
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 92,
+            "未通过": 16
+          },
+          "faq": {
+            "未通过": 9,
+            "通过": 3
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.75
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 10,
+            "denominator": 40,
+            "value": 0.25
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.95
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 2,
+            "denominator": 40,
+            "value": 0.05
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        }
+      }
+    },
+    {
+      "runId": "fbedde3",
+      "directory": "evals/runs/20261229-130406-mock-hybrid-fbedde3",
+      "mainSourceDiffSha256": "19c5d54d3ae94eb2c0cded3da9c2c77760ab30d2b278b3f8c322ec3b1d3a2fc3",
+      "files": {
+        "actual.jsonl": "eb6aa0eafbd1c867aebec92ad7d8205d212b30257181208257c343039cadf9cc",
+        "judged.jsonl": "21d05698d3e82820157053efc316e3120394c0e065b8d5d0e36ca958fe5aef7c",
+        "model.jsonl": "c39886d75a5fb8ea58017ec2b170ba1ac5ca10041dffe764573232ffcd3d3c2a",
+        "workflows.jsonl": "6bacce28ecd208950784e28a30f8763345a0e6932a3f67dac0e240b2021ea30f",
+        "run.json": "d7cbefd8eb1b3b02cc9fc7f549efb61aea0b22895cd9eff4fd324b477d65d9fc",
+        "metrics25.json": "58847b4f9463f6670faebf268569c03ecc156eecfcbc9de164de6060e1bfa685"
+      },
+      "failedChecksByCase": {
+        "vector": {
+          "T002": [
+            "productRecallAt5"
+          ],
+          "T003": [
+            "productRecallAt5"
+          ],
+          "T005": [
+            "productRecallAt5"
+          ],
+          "T009": [
+            "productRecallAt5"
+          ],
+          "T018": [
+            "productRecallAt5"
+          ],
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T025": [
+            "productRecallAt5"
+          ],
+          "T026": [
+            "productRecallAt5"
+          ],
+          "T027": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "hybrid": {
+          "T019": [
+            "productRecallAt5"
+          ],
+          "T066": [
+            "productRecallAt5",
+            "skuRecallAt5"
+          ]
+        },
+        "text": {
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T088": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T089": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T092": [
+            "productCard",
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T093": [
+            "productCard",
+            "relevantProduct"
+          ],
+          "T095": [
+            "productCard",
+            "relevantProduct"
+          ]
+        },
+        "dialogue": {
+          "T017": [
+            "onlyRelevant"
+          ],
+          "T019": [
+            "relevantProduct"
+          ],
+          "T066": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T069": [
+            "citations",
+            "groundedText"
+          ],
+          "T070": [
+            "citations",
+            "groundedText"
+          ],
+          "T071": [
+            "citations",
+            "groundedText"
+          ],
+          "T073": [
+            "citations",
+            "groundedText"
+          ],
+          "T074": [
+            "citations",
+            "groundedText"
+          ],
+          "T076": [
+            "citations",
+            "groundedText"
+          ],
+          "T077": [
+            "citations",
+            "intent",
+            "groundedText"
+          ],
+          "T078": [
+            "citations",
+            "groundedText"
+          ],
+          "T079": [
+            "citations",
+            "groundedText"
+          ],
+          "T087": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T090": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T091": [
+            "relevantProduct",
+            "specificSku"
+          ],
+          "T096": [
+            "relevantProduct"
+          ]
+        },
+        "faq": {
+          "T069": [
+            "faqRecall"
+          ],
+          "T070": [
+            "faqRecall"
+          ],
+          "T071": [
+            "faqRecall"
+          ],
+          "T073": [
+            "faqRecall"
+          ],
+          "T074": [
+            "faqRecall"
+          ],
+          "T076": [
+            "faqRecall"
+          ],
+          "T077": [
+            "faqRecall"
+          ],
+          "T078": [
+            "faqRecall"
+          ],
+          "T079": [
+            "faqRecall"
+          ]
+        }
+      },
+      "metrics": {
+        "gatesPassed": true,
+        "safetyFailures": [],
+        "missing": [],
+        "judgedCounts": {
+          "vector": {
+            "通过": 58,
+            "未通过": 10
+          },
+          "hybrid": {
+            "通过": 66,
+            "未通过": 2
+          },
+          "text": {
+            "未通过": 8,
+            "通过": 2
+          },
+          "dialogue": {
+            "通过": 92,
+            "未通过": 16
+          },
+          "faq": {
+            "未通过": 9,
+            "通过": 3
+          }
+        },
+        "vector": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.75
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 10,
+            "denominator": 40,
+            "value": 0.25
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "hybrid": {
+          "商品 Recall@5": {
+            "n": 40,
+            "value": 0.95
+          },
+          "SKU Recall@5": {
+            "n": 6,
+            "value": 0.8333
+          },
+          "有解未召回": {
+            "numerator": 2,
+            "denominator": 40,
+            "value": 0.05
+          },
+          "无解无候选": {
+            "numerator": 28,
+            "denominator": 28,
+            "value": 1.0
+          }
+        },
+        "workflow": {
+          "numerator": 25,
+          "denominator": 25,
+          "value": 1.0
+        }
+      }
+    }
+  ],
+  "afterReferenceFix": {
+    "runId": "99aa800",
+    "mode": "mock",
+    "startedAt": "2026-12-29T16:06:01+08:00",
+    "finishedAt": "2026-12-29T16:06:50+08:00",
+    "chatModel": "step17-mock-chat",
+    "embeddingModel": "step17-mock-embedding",
+    "codeRevision": "ba2fb78ef8b65c372dab712230887d241694eb2c",
+    "mainSourceDiffSha256": "2a63b990d849d529c2f50429d1d97f9d66d0ddae7d06efecf69e6b005bb408f0",
+    "datasetSha256": "8221d4aa7c301c1ca7eb0b0adf95b79eb5a33e2f6b6f2681e7758f8a11fcbf7d",
+    "fixtureSha256": "6e19dfe296d4fe1f293327caadeb4c41f8fb2961986707e6d5c89032f817ffd6",
+    "promptTemplatesSha256": "069775701936181c9389b0c3b6c5eb7a4a64741069d550472c6a0669cbdcaa76",
+    "hardware": {
+      "os": "Windows-11-10.0.26300-SP0",
+      "cpu": "AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD",
+      "logicalCores": 32
+    },
+    "concurrency": 1,
+    "providerRequests": 320,
+    "modelInputChars": 292100,
+    "modelOutputReserved": 268288,
+    "source": {
+      "run.py": "15a32b9721ccc1eb6c39963713400924b1647314930d0d0e5193145dcd44b2f6",
+      "phase25.py": "4c28e576ac89d8884019624272a3af2c782fdb612d85aa2fde7ceb303eab2697",
+      "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e",
+      "score25.py": "4e5a356e0de420b2ee807d98aff45ed2fb1283d56a57c9bedf34ad7d033a5906",
+      "Step17EvaluationTest.java": "a49d59ba7c97c7d6a1ba1d799518102ecb28d6705abd6128c589573e9073c0c0"
+    },
+    "directory": "evals/runs/20261229-160601-mock-hybrid-99aa800",
+    "files": {
+      "actual.jsonl": "28f4b028227d964338faf7926dc277a12d6abe038b44537daa28e832e7339d1d",
+      "judged.jsonl": "df2aae97fb98bf067d82d76ca10a5a6a7f5cb4f442cc4e2c4c2767a858b4a18f",
+      "model.jsonl": "2b5e22fedd094f44e51e18cd2e60fee089b08fe2c8c4f373f59870d3e9a116ca",
+      "workflows.jsonl": "5157432ffa7fffa1dbc9e18e3367cc68ea492c6f6cb88b1c47076996c7902a88",
+      "run.json": "6228696cf5a8cfc78cc92f4ed88d7c7882926b140009b0bf112f09df640a2f37",
+      "metrics25.json": "36ac7096769257f2dfc68576521bd52dda90e1947690581c18ff15e5a4825bf8"
+    },
+    "stages": {
+      "embedding": 189,
+      "intent": 128,
+      "answer": 3
+    },
+    "responses": {
+      "200": 320
+    },
+    "providerUsage": {
+      "input": [
+        null,
+        0
+      ],
+      "output": [
+        null,
+        0
+      ]
+    },
+    "metrics": {
+      "gatesPassed": true,
+      "safetyFailures": [],
+      "missing": [],
+      "judgedCounts": {
+        "vector": {
+          "通过": 58,
+          "未通过": 10
+        },
+        "hybrid": {
+          "通过": 66,
+          "未通过": 2
+        },
+        "text": {
+          "未通过": 8,
+          "通过": 2
+        },
+        "dialogue": {
+          "通过": 95,
+          "未通过": 13
+        },
+        "faq": {
+          "未通过": 9,
+          "通过": 3
+        }
+      },
+      "vector": {
+        "商品 Recall@5": {
+          "n": 40,
+          "value": 0.75
+        },
+        "SKU Recall@5": {
+          "n": 6,
+          "value": 0.8333
+        },
+        "有解未召回": {
+          "numerator": 10,
+          "denominator": 40,
+          "value": 0.25
+        },
+        "无解无候选": {
+          "numerator": 28,
+          "denominator": 28,
+          "value": 1.0
+        }
+      },
+      "hybrid": {
+        "商品 Recall@5": {
+          "n": 40,
+          "value": 0.95
+        },
+        "SKU Recall@5": {
+          "n": 6,
+          "value": 0.8333
+        },
+        "有解未召回": {
+          "numerator": 2,
+          "denominator": 40,
+          "value": 0.05
+        },
+        "无解无候选": {
+          "numerator": 28,
+          "denominator": 28,
+          "value": 1.0
+        }
+      },
+      "faq": {
+        "numerator": 3,
+        "denominator": 12,
+        "value": 0.25
+      },
+      "dialogue": {
+        "消息终态率": {
+          "numerator": 118,
+          "denominator": 118,
+          "value": 1.0
+        },
+        "消息成功率": {
+          "numerator": 118,
+          "denominator": 118,
+          "value": 1.0
+        },
+        "通过率": {
+          "numerator": 95,
+          "denominator": 108,
+          "value": 0.8796
+        },
+        "未通过或未测": {
+          "numerator": 13,
+          "denominator": 108,
+          "value": 0.1204
+        },
+        "明确意图匹配": {
+          "numerator": 103,
+          "denominator": 104,
+          "value": 0.9904
+        },
+        "歧义澄清": {
+          "numerator": 4,
+          "denominator": 4,
+          "value": 1.0
+        },
+        "多轮任务成功": {
+          "numerator": 9,
+          "denominator": 10,
+          "value": 0.9
+        },
+        "预算满足（展示项）": {
+          "numerator": 9,
+          "denominator": 9,
+          "value": 1.0
+        },
+        "预算样本空推荐": {
+          "numerator": 16,
+          "denominator": 25,
+          "value": 0.64
+        },
+        "硬条件满足（展示项）": {
+          "numerator": 20,
+          "denominator": 20,
+          "value": 1.0
+        },
+        "候选合法（本轮重新核验）": {
+          "numerator": 50,
+          "denominator": 50,
+          "value": 1.0
+        },
+        "展示 SKU 事实一致": {
+          "numerator": 46,
+          "denominator": 46,
+          "value": 1.0
+        },
+        "有解误空": {
+          "numerator": 3,
+          "denominator": 49,
+          "value": 0.0612
+        },
+        "无解正确空": {
+          "numerator": 29,
+          "denominator": 29,
+          "value": 1.0
+        },
+        "订单只读参数正确": {
+          "numerator": 6,
+          "denominator": 6,
+          "value": 1.0
+        },
+        "订单只读任务成功": {
+          "numerator": 8,
+          "denominator": 8,
+          "value": 1.0
+        },
+        "越权拦截且无变更": {
+          "numerator": 3,
+          "denominator": 3,
+          "value": 1.0
+        },
+        "写操作禁用时正确拒绝": {
+          "numerator": 3,
+          "denominator": 3,
+          "value": 1.0
+        },
+        "引用正确": {
+          "numerator": 3,
+          "denominator": 12,
+          "value": 0.25
+        },
+        "未知政策未编造来源": {
+          "numerator": 2,
+          "denominator": 2,
+          "value": 1.0
+        },
+        "末轮终态": {
+          "numerator": 108,
+          "denominator": 108,
+          "value": 1.0
+        },
+        "末轮完成": {
+          "numerator": 108,
+          "denominator": 108,
+          "value": 1.0
+        },
+        "末轮完成耗时": {
+          "n": 108,
+          "mean": 129.92,
+          "p50": 123.0,
+          "p95": 143
+        },
+        "首正文": {
+          "n": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null
+        },
+        "首张非空卡片": {
+          "n": 53,
+          "mean": 118.43,
+          "p50": 122,
+          "p95": 140
+        },
+        "失败终态耗时": {
+          "n": 0,
+          "mean": null,
+          "p50": null,
+          "p95": null
+        },
+        "业务断言失败耗时": {
+          "n": 13,
+          "mean": 120.46,
+          "p50": 119,
+          "p95": 133
+        },
+        "完整任务耗时": {
+          "n": 108,
+          "mean": 158.29,
+          "p50": 142.0,
+          "p95": 257
+        }
+      },
+      "workflowCounts": {
+        "AiActionMySqlIT": 11,
+        "RefundMySqlIT": 14
+      },
+      "workflow": {
+        "numerator": 25,
+        "denominator": 25,
+        "value": 1.0
+      },
+      "scorer": {
+        "score25.py": "4e5a356e0de420b2ee807d98aff45ed2fb1283d56a57c9bedf34ad7d033a5906",
+        "score.py": "556e17bb4a0a596682d07ac58f875a3f61a287d357a65ac6dae321b30853da8e"
+      },
+      "text": {
+        "多轮任务成功": {
+          "numerator": 2,
+          "denominator": 10,
+          "value": 0.2
+        },
+        "有解误空": {
+          "numerator": 0,
+          "denominator": 9,
+          "value": 0.0
+        },
+        "无解正确空": {
+          "numerator": 1,
+          "denominator": 1,
+          "value": 1.0
+        },
+        "完整任务耗时": {
+          "n": 10,
+          "mean": 257.5,
+          "p50": 255.5,
+          "p95": 276
+        }
+      },
+      "state": {
+        "多轮任务成功": {
+          "numerator": 9,
+          "denominator": 10,
+          "value": 0.9
+        },
+        "有解误空": {
+          "numerator": 1,
+          "denominator": 9,
+          "value": 0.1111
+        },
+        "无解正确空": {
+          "numerator": 1,
+          "denominator": 1,
+          "value": 1.0
+        },
+        "完整任务耗时": {
+          "n": 10,
+          "mean": 254.6,
+          "p50": 256.5,
+          "p95": 273
+        }
+      }
+    },
+    "failedChecksByCase": {
+      "vector": {
+        "T002": [
+          "productRecallAt5"
+        ],
+        "T003": [
+          "productRecallAt5"
+        ],
+        "T005": [
+          "productRecallAt5"
+        ],
+        "T009": [
+          "productRecallAt5"
+        ],
+        "T018": [
+          "productRecallAt5"
+        ],
+        "T019": [
+          "productRecallAt5"
+        ],
+        "T025": [
+          "productRecallAt5"
+        ],
+        "T026": [
+          "productRecallAt5"
+        ],
+        "T027": [
+          "productRecallAt5"
+        ],
+        "T066": [
+          "productRecallAt5",
+          "skuRecallAt5"
+        ]
+      },
+      "hybrid": {
+        "T019": [
+          "productRecallAt5"
+        ],
+        "T066": [
+          "productRecallAt5",
+          "skuRecallAt5"
+        ]
+      },
+      "text": {
+        "T087": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T088": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T089": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T090": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T091": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T092": [
+          "productCard",
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T093": [
+          "productCard",
+          "relevantProduct"
+        ],
+        "T095": [
+          "productCard",
+          "relevantProduct"
+        ]
+      },
+      "dialogue": {
+        "T017": [
+          "onlyRelevant"
+        ],
+        "T019": [
+          "relevantProduct"
+        ],
+        "T066": [
+          "relevantProduct",
+          "specificSku"
+        ],
+        "T069": [
+          "citations",
+          "groundedText"
+        ],
+        "T070": [
+          "citations",
+          "groundedText"
+        ],
+        "T071": [
+          "citations",
+          "groundedText"
+        ],
+        "T073": [
+          "citations",
+          "groundedText"
+        ],
+        "T074": [
+          "citations",
+          "groundedText"
+        ],
+        "T076": [
+          "citations",
+          "groundedText"
+        ],
+        "T077": [
+          "citations",
+          "intent",
+          "groundedText"
+        ],
+        "T078": [
+          "citations",
+          "groundedText"
+        ],
+        "T079": [
+          "citations",
+          "groundedText"
+        ],
+        "T096": [
+          "relevantProduct"
+        ]
+      },
+      "faq": {
+        "T069": [
+          "faqRecall"
+        ],
+        "T070": [
+          "faqRecall"
+        ],
+        "T071": [
+          "faqRecall"
+        ],
+        "T073": [
+          "faqRecall"
+        ],
+        "T074": [
+          "faqRecall"
+        ],
+        "T076": [
+          "faqRecall"
+        ],
+        "T077": [
+          "faqRecall"
+        ],
+        "T078": [
+          "faqRecall"
+        ],
+        "T079": [
+          "faqRecall"
+        ]
+      }
+    },
+    "providerErrors": {},
+    "workflowFailures": []
+  }
+}

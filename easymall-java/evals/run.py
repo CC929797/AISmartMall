@@ -127,7 +127,14 @@ class Relay:
         self.calls = 0
         self.chars = 0
         self.output_reserve = 0
+        self.provider_stop_code = None
         self.client = build_opener(NoRedirect())
+
+    def provider_error(self, code):
+        # 欠费需要人工处理。同一轮剩余请求在本机拒绝，保留失败记录，不再发给供应商。
+        if code == 'Arrearage':
+            with self.lock:
+                self.provider_stop_code = code
 
     def trace(self, row):
         with self.lock, (self.output / 'model.jsonl').open('a', encoding='utf-8') as file:
@@ -138,7 +145,7 @@ class Relay:
         chars = len(json.dumps(model_input, ensure_ascii=False))
         tokens = int(body.get('max_tokens') or 0) if 'messages' in body else 0
         with self.lock:
-            if (self.calls + 1 > self.args.max_calls or self.chars + chars > self.args.max_input_chars
+            if (self.provider_stop_code or self.calls + 1 > self.args.max_calls or self.chars + chars > self.args.max_input_chars
                     or self.output_reserve + tokens > self.args.max_output_reserve):
                 return None
             self.calls += 1
@@ -222,7 +229,8 @@ class Relay:
                 call = relay.consume(body)
                 row['call'] = call
                 if call is None:
-                    row['error'] = 'Evaluation request budget exhausted'
+                    row['error'] = ('Local stop after ' + relay.provider_stop_code if relay.provider_stop_code
+                                    else 'Evaluation request budget exhausted')
                     relay.trace(row)
                     return self.json(429, {'error': {'message': row['error']}})
                 started = time.monotonic()
@@ -238,6 +246,7 @@ class Relay:
                         code = str(error.get('code', ''))
                         if re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', code):
                             row['providerCode'] = code
+                            relay.provider_error(code)
                     except (ValueError, AttributeError):
                         pass
                     self.json(exc.code, {'error': {'message': 'Configured provider rejected the request'}})
@@ -309,6 +318,7 @@ class Relay:
 
 
 def run(args, cases):
+    dataset = getattr(args, 'dataset', DATASET)
     if args.mode == 'real' and args.provider_config is None:
         raise ValueError('Real evaluation requires an explicit --provider-config')
     config = provider_config(args.provider_config) if args.mode == 'real' else {'chat': 'step17-mock-chat', 'embedding': 'step17-mock-embedding'}
@@ -324,7 +334,7 @@ def run(args, cases):
     output.mkdir(parents=True)
     meta = {'runId': run_id, 'startedAt': datetime.now().astimezone().isoformat(timespec='seconds'), 'mode': args.mode,
             'caseIds': args.cases, 'suites': args.suites, 'codeRevision': revision, 'mainSourceDiffSha256': hashlib.sha256(diff).hexdigest(),
-            'datasetVersion': 'shopping-v1', 'datasetSha256': digest(DATASET), 'fixtureSha256': digest(FIXTURE),
+            'datasetVersion': dataset.stem, 'datasetSha256': digest(dataset), 'fixtureSha256': digest(FIXTURE),
             'chatModel': config['chat'], 'embeddingModel': config['embedding'], 'vectorIndex': 'easymall-eval17-' + run_id,
             'concurrency': 1, 'database': 'easymall_test', 'vectorDimensions': 1024, 'modelMaxCalls': args.max_calls,
             'modelMaxInputChars': args.max_input_chars, 'modelMaxOutputReserve': args.max_output_reserve,
@@ -339,6 +349,11 @@ def run(args, cases):
                '-Deval17.output=' + output.as_posix(), '-Deval17.id=' + run_id,
                '-Deval17.cases=' + ','.join(args.cases), '-Deval17.suites=' + ','.join(args.suites),
                '-Deval17.chat=' + config['chat'], '-Deval17.embedding=' + config['embedding']]
+    if getattr(args, 'split', None):
+        # 步骤 25 在相同隔离空间采集成对样本，单独评分，避免改变历史报告的分母。
+        command.append('-Deval25.split=' + args.split)
+        meta.update(args.experiment)
+        args.output = output
     if args.offline:
         command.append('-o')
     # 步骤 19 用同一组数据分别执行两种策略。省略参数时保留步骤 17 的原运行口径。
@@ -357,11 +372,15 @@ def run(args, cases):
     meta['mavenExitCode'] = code
     meta['finishedAt'] = datetime.now().astimezone().isoformat(timespec='seconds')
     meta['providerRequests'] = relay.calls
+    if relay.provider_stop_code:
+        meta['providerStopCode'] = relay.provider_stop_code
     meta['modelInputChars'] = relay.chars
     meta['modelOutputReserved'] = relay.output_reserve
     prompts = output / 'prompt-templates.json'
     meta['promptTemplatesSha256'] = digest(prompts) if prompts.exists() else None
     (output / 'run.json').write_text(json.dumps(meta, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    if getattr(args, 'split', None):
+        return code
     evaluate(output, DATASET, FIXTURE)
     print('Evaluation report:', output / 'report.md', flush=True)
     # Maven 成功只说明评测程序跑完。业务断言失败时另返回非零退出码，便于自动化流程拦截。

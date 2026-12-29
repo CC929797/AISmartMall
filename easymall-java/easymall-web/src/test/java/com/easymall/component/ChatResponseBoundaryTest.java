@@ -41,6 +41,7 @@ import com.easymall.service.AiConversationService;
 import com.easymall.service.AiStageRunner;
 import com.easymall.service.AiTaskRegistry.Execution;
 import com.easymall.service.OrderInfoService;
+import com.easymall.service.order.RecentOrderService;
 import com.easymall.service.ProductFactService;
 import com.easymall.service.ProductInfoService;
 import com.easymall.service.ProductSearchService;
@@ -167,7 +168,7 @@ class ChatResponseBoundaryTest {
         ReflectionTestUtils.setField(component, null, shoppingSearch, ShoppingSearchProperties.class);
         ReflectionTestUtils.setField(component, null,
                 new ProductSearchService(keywords, vectors, rag, factService, shoppingSearch), ProductSearchService.class);
-        ReflectionTestUtils.setField(component, "orderInfoService", orders);
+        ReflectionTestUtils.setField(component, "recentOrderService", new RecentOrderService(orders));
         when(client.prompt()).thenReturn(request);
         when(request.call()).thenReturn(call);
         when(request.stream()).thenReturn(stream);
@@ -801,6 +802,36 @@ class ChatResponseBoundaryTest {
             assertThat(again.text()).contains("GREENL", "PINKL", "BLUEL").doesNotContain("PINK3XL", "MENL");
         }
         verifyNoInteractions(client, vectors, keywords);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"就这款，16GB内存的", "同款换成16GB的", "这款有16GB的吗"})
+    void shortSpecificationFollowUpKeepsTheDisplayedProduct(String followUp) {
+        // 复现 T090。两台机器都有 16GB，即使别的机型排第一，也只能返回上轮选定的商品。
+        shoppingSearch.setRetrievalMode(RetrievalMode.HYBRID);
+        when(call.content()).thenReturn("{\"intent\":\"PRODUCT_SEARCH\"}");
+        when(products.findListByParam(any())).thenReturn(List.of(product("DEV", "星桥 Dev14 笔记本", ""),
+                product("AIR", "星桥 Air13 笔记本", "")));
+        when(skus.findListByParam(any())).thenReturn(List.of(sku("DEV", "DEV16", "4699", 8),
+                sku("AIR", "AIR16", "4299", 12), sku("AIR", "AIR32", "5299", 2)));
+        when(properties.selectList(any())).thenReturn(List.of(specification("DEV", "DEV16", "16GB / 512GB"),
+                specification("AIR", "AIR16", "16GB / 512GB"), specification("AIR", "AIR32", "32GB / 1TB")));
+        when(rag.publishedProductReferences(anyList())).thenAnswer(invocation -> invocation.getArgument(0));
+        when(keywords.retrieveForShopping(anyList(), anyInt())).thenReturn(List.of("DEV", "AIR"));
+        retrieved("DEV", "AIR");
+        var first = shoppingTurn("查找星桥 Air13 笔记本", null);
+        assertThat(first.bizData()).isEqualTo("[\"AIR\"]");
+        var next = shoppingTurn(followUp, first.shoppingState());
+        assertThat(next.text()).contains("AIR16").doesNotContain("DEV16", "AIR32");
+        assertThat(next.shoppingState().query().requirement().referencedProductId()).isEqualTo("AIR");
+    }
+
+    @Test
+    void specificationReferenceNeedsAnUnambiguousShoppingTarget() {
+        assertThat(RequirementExtractor.extract("就这款，16GB内存的", null, null).clarification()).isNotBlank();
+        assertThat(RequirementExtractor.refersToSameProduct("这款16GB内存条适合哪台电脑")).isFalse();
+        assertThat(RequirementExtractor.refersToSameProduct("想买明星同款耳机")).isFalse();
+        assertThat(RequirementExtractor.refersToSameProduct("这款有16GB的订单怎么退款")).isFalse();
     }
 
     /** 以同一会话推进消息版本，并把上个成功回答的结构化状态交给下一轮，模拟持久化后重新读取。 */
