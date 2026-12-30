@@ -24,7 +24,8 @@
 </template>
 
 <script setup>
-import EditorMarkdown from '@/components/markdown/EditorMarkdown.vue'
+import { defineAsyncComponent } from 'vue'
+const EditorMarkdown = defineAsyncComponent(() => import('@/components/markdown/EditorMarkdown.vue'))
 import ImageSelect from '@/components/ImageSelect.vue'
 import { ref, reactive, getCurrentInstance, nextTick, onMounted } from 'vue'
 const { proxy } = getCurrentInstance()

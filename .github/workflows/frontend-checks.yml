@@ -1,0 +1,31 @@
+name: Frontend checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.15.0'
+          cache: npm
+          cache-dependency-path: |
+            easymall-front-web/package-lock.json
+            easymall-front-admin/package-lock.json
+            tests/package-lock.json
+      - run: npm ci --no-audit --no-fund
+        working-directory: easymall-front-web
+      - run: npm ci --no-audit --no-fund
+        working-directory: easymall-front-admin
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+        working-directory: tests
+      - run: npm test
+        working-directory: tests
+      # 两个浏览器用例都从对应应用的 Vite 生产构建产物启动，构建失败直接报错。
+      - run: npm run test:e2e
+        working-directory: tests

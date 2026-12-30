@@ -72,7 +72,8 @@
 <script setup>
 import ProductBuy from '@/views/product/ProductBuy.vue'
 import ProductComment from './ProductComment.vue'
-import MarkdownView from '@/components/markdown/MarkdownView.vue'
+import { defineAsyncComponent } from 'vue'
+const MarkdownView = defineAsyncComponent(() => import('@/components/markdown/MarkdownView.vue'))
 import {
   ref,
   reactive,

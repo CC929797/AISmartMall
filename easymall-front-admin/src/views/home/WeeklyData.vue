@@ -8,9 +8,15 @@
 </template>
 
 <script setup>
-import { ref, reactive, getCurrentInstance, nextTick, shallowRef, onMounted } from "vue"
+import { ref, getCurrentInstance, nextTick, shallowRef, onMounted, onBeforeUnmount } from "vue"
 const { proxy } = getCurrentInstance();
-import * as echarts from 'echarts'
+import { init as initChart, use } from 'echarts/core'
+import { LineChart } from 'echarts/charts'
+import { GridComponent, LegendComponent, TitleComponent, TooltipComponent } from 'echarts/components'
+import { CanvasRenderer } from 'echarts/renderers'
+
+// 周报只画折线图，避免随首页加载地图、关系图等无关图表。
+use([LineChart, GridComponent, LegendComponent, TitleComponent, TooltipComponent, CanvasRenderer])
 
 /**
 const weeklyData = {
@@ -32,7 +38,7 @@ const loadStatisticsData = async () => {
     url: proxy.Api.loadWeeklyStatisticsData,
     params: {},
   })
-  if (!result) {
+  if (!result || !saleChartInstance.value || !refundChartInstance.value) {
     return
   }
   const saleAmountData = result.data.find(item => {
@@ -137,14 +143,20 @@ const getOption = (title, weeklyData) => {
 
 const init = async () => {
   await nextTick()
-  saleChartInstance.value = echarts.init(saleChartRef.value)
-  refundChartInstance.value = echarts.init(refundChartRef.value)
+  if (!saleChartRef.value || !refundChartRef.value) return
+  saleChartInstance.value = initChart(saleChartRef.value)
+  refundChartInstance.value = initChart(refundChartRef.value)
 
   loadStatisticsData();
 }
 
 onMounted(() => {
   init()
+})
+onBeforeUnmount(() => {
+  saleChartInstance.value?.dispose()
+  refundChartInstance.value?.dispose()
+  saleChartInstance.value = refundChartInstance.value = null
 })
 </script>
 

@@ -1,0 +1,12 @@
+{
+  "name": "easymall-browser-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test \"*.test.mjs\" \"../easymall-front-*/tests/*.test.mjs\"",
+    "test:e2e": "node --test shopping.e2e.mjs"
+  },
+  "devDependencies": {
+    "playwright-core": "1.56.1"
+  }
+}

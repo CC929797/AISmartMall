@@ -79,8 +79,10 @@ const request = async (config = {}) => {
         }
         const isGet = method === 'GET';
         const json = !isGet && dataType === 'json';
-        let data = params;
-        if (!isGet && !json && !(params instanceof FormData)) {
+        // 只有动作确认等明确要求空请求体的接口才使用 empty。普通空表单也带 multipart 边界，
+        // 会被后端严格的确认参数校验拒绝，不能用它替代真正的空 POST。
+        let data = dataType === 'empty' ? undefined : params;
+        if (!isGet && !json && dataType !== 'empty' && !(params instanceof FormData)) {
             data = new FormData();
             for (const [key, value] of Object.entries(params || {})) {
                 for (const item of (Array.isArray(value) ? value : [value])) {

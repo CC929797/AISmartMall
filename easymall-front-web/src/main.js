@@ -6,7 +6,14 @@ import { createPinia } from 'pinia'
 
 import App from './App.vue'
 import router from './router'
-import ElementPlus from 'element-plus'
+import {
+  ElButton, ElCarousel, ElCarouselItem, ElCheckbox, ElConfigProvider, ElDialog,
+  ElDivider, ElDrawer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElForm,
+  ElFormItem, ElImage, ElImageViewer, ElInput, ElInputNumber, ElMenu,
+  ElMenuItem, ElOption, ElPopover, ElRadio, ElRadioGroup, ElRate,
+  ElScrollbar, ElSelect, ElSubMenu, ElTabPane, ElTabs, ElTag,
+  ElTimeline, ElTimelineItem, ElUpload,
+} from 'element-plus'
 import 'element-plus/dist/index.css'
 
 import Request from "@/utils/Request"
@@ -25,7 +32,16 @@ import Drawer from "@/components/Drawer.vue"
 import Dialog from "@/components/Dialog.vue"
 
 const app = createApp(App)
-app.use(ElementPlus);
+// 仅注册当前模板使用的组件，保留全局样式和弹窗、加载等服务。
+const components = [
+  ElButton, ElCarousel, ElCarouselItem, ElCheckbox, ElConfigProvider, ElDialog,
+  ElDivider, ElDrawer, ElDropdown, ElDropdownItem, ElDropdownMenu, ElForm,
+  ElFormItem, ElImage, ElImageViewer, ElInput, ElInputNumber, ElMenu,
+  ElMenuItem, ElOption, ElPopover, ElRadio, ElRadioGroup, ElRate,
+  ElScrollbar, ElSelect, ElSubMenu, ElTabPane, ElTabs, ElTag,
+  ElTimeline, ElTimelineItem, ElUpload,
+]
+components.forEach(component => app.use(component))
 app.use(createPinia())
 app.use(router)
 

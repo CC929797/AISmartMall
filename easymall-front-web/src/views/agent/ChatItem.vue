@@ -21,6 +21,19 @@
       <FaqAnswer v-else-if="data.bizType === 'faq'" :data="cards" />
       <!--订单信息-->
       <OrderList :data="cards" v-else-if="data.bizType === 'query_order'"></OrderList>
+      <!-- 评价编辑需要整条候选消息落库后才能校验归属。切换消息时销毁旧编辑状态。 -->
+      <template v-else-if="data.bizType === 'review_proposal'">
+        <ReviewCard v-if="status === ChatStatus.COMPLETE" :key="data.messageId"
+          :message-id="data.messageId" :card="cards[0]" />
+        <span v-else>正在查找待评价商品…</span>
+      </template>
+      <!-- 实时消息和历史记录都只保存候选或提案编号，实际状态由本人动作接口重新读取。 -->
+      <template v-else-if="['cancel_proposal', 'refund_proposal', 'receipt_proposal'].includes(data.bizType)">
+        <ActionCard v-if="status === ChatStatus.COMPLETE" :key="data.messageId"
+          :message-id="data.messageId" :card="cards[0]" :refund="data.bizType === 'refund_proposal'"
+          :receipt="data.bizType === 'receipt_proposal'" />
+        <span v-else>正在核对订单…</span>
+      </template>
       <div class="ai-item" v-else>
         <MarkdownView class="markdown-view" :modelValue="data.assistantMessage" v-if="data.assistantMessage">
         </MarkdownView>
@@ -32,10 +45,13 @@
 
 <script setup>
 import OrderList from './OrderList.vue'
+import ActionCard from './ActionCard.vue'
+import ReviewCard from './ReviewCard.vue'
 import ProductList from './ProductList.vue'
 import ProductComparison from './ProductComparison.vue'
 import FaqAnswer from './FaqAnswer.vue'
-import MarkdownView from '@/components/markdown/MarkdownView.vue'
+import { defineAsyncComponent } from 'vue'
+const MarkdownView = defineAsyncComponent(() => import('@/components/markdown/MarkdownView.vue'))
 import { computed, getCurrentInstance } from "vue"
 import { ChatStatus } from './chatMessageState'
 const { proxy } = getCurrentInstance();

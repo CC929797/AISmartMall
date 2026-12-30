@@ -49,6 +49,8 @@ const Api = {
     //agent
     sendMessage: "/agent/sendMessage",//发送消息
     cancelMessage: "/agent/cancelMessage",//取消消息
+    // 选择主单只生成确认卡，执行和放弃分别走动作接口，路径中的编号需要编码。
+    agentActions: "/agent/actions",
     loadHistoryMessage: "/agent/loadHistoryMessage",//获取历史消息
     aiConversations: "/agent/conversations",
     archiveAiConversation: (id) => `/agent/conversations/${encodeURIComponent(id)}/archive`,

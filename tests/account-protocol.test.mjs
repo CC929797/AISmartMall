@@ -23,7 +23,7 @@ async function harness(realm, source, options = {}) {
   const server = await createServer({ root: project, configFile: false, plugins: [vuePlugin()],
     optimizeDeps: { noDiscovery: true, include: [] },
     resolve: { alias: { '@': path.join(project, 'src') } },
-    server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom', logLevel: 'error' })
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null }, appType: 'custom', logLevel: 'error' })
   try {
     const { createPinia, setActivePinia } = await server.ssrLoadModule('pinia')
     const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')

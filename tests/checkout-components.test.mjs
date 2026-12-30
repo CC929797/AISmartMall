@@ -21,7 +21,7 @@ async function harness(name = 'ProductBuy') {
   const server = await createServer({ root: project, configFile: false, logLevel: 'error', appType: 'custom',
     optimizeDeps: { noDiscovery: true, include: [] }, plugins: [{ name: 'isolate-checkout-children', enforce: 'pre',
       load(id) { if (/\/(Address|ProductSkuItem)\.vue$/.test(id.replaceAll('\\', '/'))) return '<template><div /></template>' } }, plugin()],
-    resolve: { alias: { '@': path.join(project, 'src') } }, server: { middlewareMode: true, hmr: false, watch: null } })
+    resolve: { alias: { '@': path.join(project, 'src') } }, server: { middlewareMode: true, hmr: false, ws: false, watch: null } })
   const { createPinia } = await server.ssrLoadModule('pinia'), pinia = createPinia()
   const { useLoginStore } = await server.ssrLoadModule('/src/stores/loginStore.js'), store = useLoginStore(pinia)
   store.saveUserInfo({ userId: 'A' })

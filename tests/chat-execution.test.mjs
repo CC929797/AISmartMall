@@ -33,7 +33,7 @@ function createChatServer(plugins = []) {
       },
     }, plugin()],
     resolve: { alias: { '@': path.join(project, 'src') } },
-    server: { middlewareMode: true, hmr: false, watch: null },
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null },
   })
 }
 

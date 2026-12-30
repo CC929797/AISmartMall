@@ -21,7 +21,7 @@ async function harness({ token = 'synthetic-old-token', privateRoute = false } =
     plugins: [{ name: 'isolate-layout-children', enforce: 'pre', load(id) {
       if (/views\/(footer\/Footer|header\/IndexHeader)\.vue$/.test(id.replaceAll('\\', '/'))) return '<template><div /></template>'
     } }, vuePlugin()], resolve: { alias: { '@': path.join(project, 'src') } },
-    server: { middlewareMode: true, hmr: false, watch: null } })
+    server: { middlewareMode: true, hmr: false, ws: false, watch: null } })
   const { createPinia, setActivePinia } = await server.ssrLoadModule('pinia')
   const { createRouter, createMemoryHistory } = await server.ssrLoadModule('vue-router')
   const pinia = createPinia(); setActivePinia(pinia)

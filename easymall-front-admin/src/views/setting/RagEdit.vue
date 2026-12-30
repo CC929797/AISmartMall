@@ -43,7 +43,8 @@
 </template>
 
 <script setup>
-import EditorMarkdown from '@/components/markdown/EditorMarkdown.vue'
+import { defineAsyncComponent } from 'vue'
+const EditorMarkdown = defineAsyncComponent(() => import('@/components/markdown/EditorMarkdown.vue'))
 import { ref, reactive, getCurrentInstance, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 const { proxy } = getCurrentInstance()
