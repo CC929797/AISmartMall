@@ -1,3 +1,6 @@
 target
 elasticsearch
+!/elasticsearch/
+/elasticsearch/*
+!/elasticsearch/Dockerfile
 config/local/worker.yml
