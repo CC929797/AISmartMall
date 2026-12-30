@@ -1,0 +1,4 @@
+# 冻结样本按文件字节校验 SHA-256，Windows 检出时也保留 LF。
+datasets/shopping-v1.jsonl text eol=lf
+datasets/shopping-v2-test.jsonl text eol=lf
+fixtures/catalog-v1.json text eol=lf
